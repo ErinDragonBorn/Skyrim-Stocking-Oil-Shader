@@ -45,9 +45,16 @@ public:
     void SetLanguageUnlocked(const std::string& code);
     const char* T(const char* key, const char* zhFallback, const char* enFallback) const;
     const char* LocalizePresetName(const std::string& rawName) const;
+    static int  GetBuiltinPresetIndex(const std::string& rawName);
+    static bool IsBuiltinPreset(const std::string& rawName) { return GetBuiltinPresetIndex(rawName) >= 0; }
+    bool        ResetBuiltinPresetUnlocked(const std::string& rawName);
+    void        SnapshotCustomPresetsUnlocked();
+    bool        IsPresetDirtyUnlocked(const OilPreset& p) const;
+    bool        RevertPresetUnlocked(const std::string& rawName);
     std::string GetCurrentLanguageDisplayName() const;
 
     std::vector<OilPreset>  presets;
+    std::unordered_map<std::string, OilPreset> savedPresetSnapshots;
     std::vector<TargetRule> rules;
 
     // Currently hovered/highlighted part in the UI (shapeName + diffuseFile)

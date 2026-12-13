@@ -42,6 +42,7 @@ cbuffer StockingOilCB : register(b13)
     float4 OilAngleOpacity;    // x=EdgeOpacityStrength, y=EdgeOpacityPower, z=EdgeOpacityMaxPath, w=FrontOpacityScale
     float4 OilOpacityControl;  // x=FresnelOpacity, y=FresnelBaseOpacity, z=HighlightAmount, w=TimeSec
     float4 OilReserved;        // x=IsModelSpaceNormal (1.0 if MSN), y=TintPreserve (0..1 for white/colored stockings)
+    float4 OilDyeColor;        // rgb=Custom Dye Color (default 0,0,0 = pure black)
 };
 
 struct PS_INPUT
@@ -336,11 +337,13 @@ float4 main(PS_INPUT input) : SV_Target0
 
     oilSpec += EvaluateDirectSpecular(N, T_rot, B_rot, specAAVar, V, keyL, studioCol * 0.90, specAlpha);
     oilSpec += EvaluateDirectSpecular(N, T_rot, B_rot, specAAVar, V, rimL, studioCol * 0.50, specAlpha);
-    oilSpec += EvaluateAmbientSheen(N, T_rot, B_rot, V, effectiveAmb * ambShadow, specAlpha) * 0.75;
+    // In bright direct sunlight, dial back broad ambient haze so black stockings stay deep black instead of washing out
+    float ambSheenWeight = lerp(0.75, 0.32, hasSun * dirShadow);
+    oilSpec += EvaluateAmbientSheen(N, T_rot, B_rot, V, effectiveAmb * ambShadow, specAlpha) * ambSheenWeight;
 
     // 4. Grazing-angle contour thickening + optional tint-preserving white/color edge + light-stocking soft-knee highlight
     float rimDark       = saturate(rim * edgeStr * (0.78 + 0.35 * saturate(OilOpacityControl.y)));
-    float blackDye      = saturate(OilFinish.z) * 0.82;
+    float blackDye      = saturate(OilFinish.z) * 0.92;
     float tintPreserve  = saturate(OilReserved.y);
     float diffuseLum    = dot(diffuse.rgb, float3(0.2126, 0.7152, 0.0722));
     float lightFactor   = smoothstep(0.35, 0.85, diffuseLum);
@@ -349,17 +352,29 @@ float4 main(PS_INPUT input) : SV_Target0
     // (softened gently on white/light stockings with tintPreserve enabled so they stay bright and clean)
     float glossContrast = saturate(max(OilOptics.w, 0.0) * lerp(0.14, 0.06, lightFactor * tintPreserve));
 
+    // Allow custom dye (default pure black, or any RGB color!) to strongly dye sheer SlaveTats stockings
+    // wherever stocking pixels exist (presence > 0) without touching bare skin (presence == 0)!
+    float dyeMask    = lerp(thickenedAlpha, presence, 0.72);
+    float dyeAlpha   = blackDye * dyeMask;
     float rimAlpha   = rimDark * thickenedAlpha;
-    float blackAlpha = saturate(1.0 - (1.0 - blackDye) * (1.0 - glossContrast)) * thickenedAlpha;
+    float blackAlpha = saturate(1.0 - (1.0 - dyeAlpha) * (1.0 - glossContrast * thickenedAlpha));
     float finalDark  = saturate(1.0 - (1.0 - rimAlpha) * (1.0 - blackAlpha));
 
-    // When tintPreserve > 0, grazing edges thicken toward the stocking's own scene-lit fiber color instead of gray/black
-    float3 litEdgeColor = diffuse.rgb * saturate(sceneDiffuseLight);
-    float3 edgeTintAdd  = litEdgeColor * (rimAlpha * tintPreserve);
+    // Scene-lit custom dye color (when OilDyeColor == 0,0,0 this is 0 -> 100% identical to pure black dye)
+    float  detailMod   = lerp(0.82, 1.12, saturate(diffuseLum));
+    float3 litScene    = saturate(sceneDiffuseLight);
+    float3 dyeAdd      = OilDyeColor.rgb * (litScene * detailMod * dyeAlpha);
 
-    // Soft-knee specular roll-off on bright/white stockings prevents blown-out flat white highlights
-    float3 softSpec = oilSpec / (1.0 + oilSpec * (0.45 * lightFactor));
-    float3 finalAdd = (softSpec * presence) + edgeTintAdd;
+    // When tintPreserve > 0, grazing edges thicken toward the stocking's own (or dyed!) scene-lit fiber color
+    float3 edgeBaseColor = lerp(diffuse.rgb, OilDyeColor.rgb, saturate(OilFinish.z));
+    float3 litEdgeColor  = edgeBaseColor * litScene;
+    float3 edgeTintAdd   = litEdgeColor * (rimAlpha * tintPreserve);
+
+    // Soft-knee HDR specular compression: prevents bright sunlight (e.g. Cabbage CS) from washing out black stockings
+    // and prevents blown-out flat highlights on white stockings
+    float  knee     = lerp(0.24, 0.48, lightFactor);
+    float3 softSpec = oilSpec / (1.0 + oilSpec * knee);
+    float3 finalAdd = (softSpec * presence) + edgeTintAdd + dyeAdd;
 
     return float4(finalAdd, finalDark);
 }

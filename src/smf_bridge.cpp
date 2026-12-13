@@ -54,6 +54,7 @@ namespace SMFBridge
     using FnEndPopup               = void(__cdecl*)();
     using FnGetContentRegionAvail  = void(__cdecl*)(ImVec2* pOut);
     using FnSetNextItemWidth       = void(__cdecl*)(float item_width);
+    using FnColorEdit3             = bool(__cdecl*)(const char* label, float col[3], int flags);
 
     struct SMFApi
     {
@@ -92,6 +93,7 @@ namespace SMFBridge
         FnEndPopup              EndPopup              = nullptr;
         FnGetContentRegionAvail GetContentRegionAvail = nullptr;
         FnSetNextItemWidth      SetNextItemWidth      = nullptr;
+        FnColorEdit3            ColorEdit3            = nullptr;
         bool                    ready                 = false;
     };
 
@@ -477,8 +479,13 @@ namespace SMFBridge
                           "Step 2: Check or click a garment on the left (each garment can use its own preset)"));
                 }
 
+                static std::string s_lastActivePreset;
+                if (!s_lastActivePreset.empty() && s_lastActivePreset != s_selectedPreset) {
+                    store.RevertPresetUnlocked(s_lastActivePreset);
+                }
                 OilPreset* activePreset = store.FindPreset(s_selectedPreset);
                 if (activePreset) {
+                    s_lastActivePreset = activePreset->name;
                     ImVec2 rightAvail{400.0f, 0.0f};
                     if (s_api.GetContentRegionAvail) {
                         s_api.GetContentRegionAvail(&rightAvail);
@@ -491,8 +498,12 @@ namespace SMFBridge
                             bool sel = (p.name == activePreset->name);
                             const char* dispName = store.LocalizePresetName(p.name);
                             if (s_api.Selectable(dispName, sel, 0, ImVec2{0, 0})) {
-                                s_selectedPreset = p.name;
-                                activePreset = &p;
+                                if (p.name != activePreset->name) {
+                                    store.RevertPresetUnlocked(activePreset->name);
+                                }
+                                s_selectedPreset   = p.name;
+                                s_lastActivePreset = p.name;
+                                activePreset       = &p;
                                 if (selectedRule) {
                                     selectedRule->presetName = p.name;
                                     std::string tname = selectedRule->displayName.empty() ? selectedRule->shapeName : selectedRule->displayName;
@@ -505,36 +516,75 @@ namespace SMFBridge
                         s_api.EndCombo();
                     }
 
+                    bool isCurBuiltin = ConfigStore::IsBuiltinPreset(activePreset->name);
                     if (s_api.InputTextWithHint) {
                         if (s_api.SetNextItemWidth) {
                             s_api.SetNextItemWidth(std::clamp(rightAvail.x - 135.0f, 110.0f, 240.0f));
                         }
                         s_api.InputTextWithHint("##newp", T("right.new_preset_hint", "输入新预设名...", "New preset name..."), s_newPresetBuf, sizeof(s_newPresetBuf), 0, nullptr, nullptr);
                         s_api.SameLine(0.0f, 6.0f);
-                        if (s_api.Button(T("right.btn_clone", "复制为新预设", "Clone Preset"), ImVec2{0, 0})) {
+                        if (s_api.Button(T("right.btn_clone", "新建预设", "New Preset"), ImVec2{0, 0})) {
                             std::string nn(s_newPresetBuf);
-                            if (!nn.empty()) {
+                            if (nn.empty()) {
+                                s_statusMsg = T("msg.preset_name_empty", "请先输入新预设名称！", "Please enter a new preset name!");
+                            } else if (ConfigStore::IsBuiltinPreset(nn)) {
+                                s_statusMsg = T("msg.preset_name_builtin", "不能使用内置预设名，请换一个名称！", "Cannot use a built-in preset name!");
+                            } else {
+                                std::string oldName = activePreset->name;
                                 OilPreset copy = *activePreset;
                                 copy.name = nn;
-                                store.presets.push_back(copy);
-                                s_selectedPreset = nn;
-                                activePreset = &store.presets.back();
+                                // If a custom preset with the same name already exists, update it; otherwise push new
+                                auto existingIt = std::find_if(store.presets.begin(), store.presets.end(),
+                                    [&](const OilPreset& x) { return x.name == nn; });
+                                if (existingIt != store.presets.end()) {
+                                    *existingIt = copy;
+                                    activePreset = &(*existingIt);
+                                } else {
+                                    store.presets.push_back(copy);
+                                    activePreset = &store.presets.back();
+                                }
+                                // Revert the source preset we cloned from back to its saved/default state
+                                if (oldName != nn) {
+                                    store.RevertPresetUnlocked(oldName);
+                                }
+                                s_selectedPreset   = nn;
+                                s_lastActivePreset = nn;
+                                isCurBuiltin = false;
                                 if (selectedRule) {
                                     selectedRule->presetName = nn;
                                 }
                                 s_newPresetBuf[0] = '\0';
-                                s_statusMsg = std::string(T("msg.preset_created", "已创建并绑定新预设: ", "Created & bound preset: ")) + nn;
+                                wantSave = true;
+                                s_statusMsg = std::string(T("msg.preset_created", "已新建并保存预设: ", "Created & saved preset: ")) + nn;
                             }
                         }
                     }
+                    bool isCurDirty = !isCurBuiltin && store.IsPresetDirtyUnlocked(*activePreset);
+                    std::string saveBtnLabel = T("right.btn_save_preset", "保存当前预设", "Save Preset");
+                    if (isCurDirty) saveBtnLabel += " *";
+                    saveBtnLabel += "###BtnSavePreset";
+                    if (s_api.Button(saveBtnLabel.c_str(), ImVec2{0, 0})) {
+                        if (isCurBuiltin) {
+                            s_statusMsg = T("msg.builtin_readonly", "内置预设为只读，请输入名称点击「新建预设」保存！", "Built-in preset is read-only! Enter a name and click 'New Preset'.");
+                        } else {
+                            wantSave = true;
+                            s_statusMsg = std::string(T("msg.preset_saved", "已保存当前预设: ", "Saved preset: ")) + activePreset->name;
+                        }
+                    }
+                    s_api.SameLine(0.0f, 8.0f);
                     if (s_api.Button(T("right.btn_apply_all", "套用到全部服装", "Apply to All"), ImVec2{0, 0})) {
                         for (auto& r : store.rules) {
                             if (r.enabled) r.presetName = activePreset->name;
                         }
                         s_statusMsg = T("msg.applied_all", "已套用到全部已启用服装", "Applied to all enabled garments");
                     }
-                    if (store.presets.size() > 1) {
-                        s_api.SameLine(0.0f, 8.0f);
+                    s_api.SameLine(0.0f, 8.0f);
+                    if (isCurBuiltin) {
+                        if (s_api.Button(T("right.btn_reset_builtin", "恢复默认", "Reset Default"), ImVec2{0, 0})) {
+                            store.ResetBuiltinPresetUnlocked(activePreset->name);
+                            s_statusMsg = std::string(T("msg.preset_reset", "已恢复默认参数: ", "Reset to default: ")) + store.LocalizePresetName(activePreset->name);
+                        }
+                    } else if (store.presets.size() > 1) {
                         if (s_api.Button(T("right.btn_del_preset", "删除当前预设", "Del Preset"), ImVec2{0, 0})) {
                             std::string delName = activePreset->name;
                             auto pit = std::find_if(store.presets.begin(), store.presets.end(),
@@ -547,6 +597,7 @@ namespace SMFBridge
                                 }
                                 s_selectedPreset = fallback;
                                 activePreset = &store.presets[0];
+                                wantSave = true;
                                 s_statusMsg = std::string(T("msg.preset_deleted", "已删除预设: ", "Deleted preset: ")) + delName;
                             }
                         }
@@ -576,7 +627,25 @@ namespace SMFBridge
                         SMFSlider(T("s.tint_preserve", "边缘本色增厚 (白丝/彩丝)", "Tint-Preserving Edge (White/Color)"), &activePreset->tintPreserve, 0.0f, 1.0f, defVal.tintPreserve);
                     }
                     if (s_api.CollapsingHeader(T("sec.detail", "底色、法线与防闪烁", "Albedo, Normal & Specular AA"), 32)) {
-                        SMFSlider(T("s.black_dye", "黑色底染比例", "Black Dye"), &activePreset->blackDye, 0.0f, 1.0f, defVal.blackDye);
+                        SMFSlider(T("s.black_dye", "底色染色强度", "Base Dye Strength"), &activePreset->blackDye, 0.0f, 1.0f, defVal.blackDye);
+                        if (s_api.ColorEdit3) {
+                            if (s_api.SetNextItemWidth && s_api.GetContentRegionAvail) {
+                                ImVec2 avail{300.0f, 0.0f};
+                                s_api.GetContentRegionAvail(&avail);
+                                s_api.SetNextItemWidth(std::max(100.0f, avail.x - 190.0f));
+                            }
+                            float dyeCol[3] = { activePreset->dyeColorR, activePreset->dyeColorG, activePreset->dyeColorB };
+                            if (s_api.ColorEdit3(T("s.dye_color", "自定义染色颜色", "Custom Dye Color"), dyeCol, (1 << 26) /* PickerHueWheel */)) {
+                                activePreset->dyeColorR = dyeCol[0];
+                                activePreset->dyeColorG = dyeCol[1];
+                                activePreset->dyeColorB = dyeCol[2];
+                            }
+                            if (s_api.IsItemHovered && s_api.IsItemClicked && s_api.IsItemHovered(0) && s_api.IsItemClicked(1)) {
+                                activePreset->dyeColorR = 0.0f;
+                                activePreset->dyeColorG = 0.0f;
+                                activePreset->dyeColorB = 0.0f;
+                            }
+                        }
                         SMFSlider(T("s.norm_str", "法线贴图强度", "Normal Map Strength"), &activePreset->normalStrength, 0.0f, 1.0f, defVal.normalStrength);
                         SMFSlider(T("s.spec_aa", "高光防闪烁强度", "Specular AA Strength"), &activePreset->specularAA, 0.0f, 2.0f, defVal.specularAA);
                     }
@@ -800,6 +869,7 @@ namespace SMFBridge
         s_api.EndPopup              = reinterpret_cast<FnEndPopup>(GetProcAddress(hSMF, "igEndPopup"));
         s_api.GetContentRegionAvail = reinterpret_cast<FnGetContentRegionAvail>(GetProcAddress(hSMF, "igGetContentRegionAvail"));
         s_api.SetNextItemWidth      = reinterpret_cast<FnSetNextItemWidth>(GetProcAddress(hSMF, "igSetNextItemWidth"));
+        s_api.ColorEdit3            = reinterpret_cast<FnColorEdit3>(GetProcAddress(hSMF, "igColorEdit3"));
 
         if (!ok) {
             ConfigStore::Get().Log("SMF API incomplete; fallback to standalone overlay.");

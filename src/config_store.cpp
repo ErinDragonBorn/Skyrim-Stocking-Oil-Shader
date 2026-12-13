@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <cstdarg>
 #include <cstdio>
@@ -311,6 +312,9 @@ static json PresetToJson(const OilPreset& p)
         {"opacityExponent", p.opacityExponent},
         {"tintPreserve", p.tintPreserve},
         {"blackDye", p.blackDye},
+        {"dyeColorR", p.dyeColorR},
+        {"dyeColorG", p.dyeColorG},
+        {"dyeColorB", p.dyeColorB},
         {"baseGain", p.baseGain},
         {"normalStrength", p.normalStrength},
         {"specularAA", p.specularAA},
@@ -344,6 +348,9 @@ static OilPreset PresetFromJson(const json& j)
     p.opacityExponent      = j.value("opacityExponent", p.opacityExponent);
     p.tintPreserve         = j.value("tintPreserve", p.tintPreserve);
     p.blackDye             = j.value("blackDye", p.blackDye);
+    p.dyeColorR            = j.value("dyeColorR", p.dyeColorR);
+    p.dyeColorG            = j.value("dyeColorG", p.dyeColorG);
+    p.dyeColorB            = j.value("dyeColorB", p.dyeColorB);
     p.baseGain             = j.value("baseGain", p.baseGain);
     p.normalStrength       = j.value("normalStrength", p.normalStrength);
     p.specularAA           = j.value("specularAA", p.specularAA);
@@ -593,6 +600,87 @@ const char* ConfigStore::T(const char* key, const char* zhFallback, const char* 
     return IsEnglish() ? enFallback : zhFallback;
 }
 
+int ConfigStore::GetBuiltinPresetIndex(const std::string& rawName)
+{
+    struct BuiltinPair {
+        const char* zh;
+        const char* en;
+    };
+    static const BuiltinPair kBuiltins[] = {
+        { "经典黑丝油光",     "Classic Black Oil" },
+        { "超透暗边黑丝",     "Sheer Dark-Edge Black" },
+        { "强油光亮丝",       "High-Gloss Wet Look" },
+        { "肉丝/白丝自然油光", "Natural Nude / White" },
+        { "丝绸/缎面服装柔光", "Silk / Satin Garment" },
+        { "漆皮/胶衣高光",     "Latex / Gloss Leather" },
+    };
+    for (int i = 0; i < 6; ++i) {
+        if (rawName == kBuiltins[i].zh || rawName == kBuiltins[i].en) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool ConfigStore::ResetBuiltinPresetUnlocked(const std::string& rawName)
+{
+    int idx = GetBuiltinPresetIndex(rawName);
+    if (idx < 0) return false;
+
+    std::vector<OilPreset> backup = std::move(presets);
+    presets.clear();
+    EnsureDefaultPresets();
+    OilPreset fresh = (idx < static_cast<int>(presets.size())) ? presets[idx] : OilPreset{};
+    presets = std::move(backup);
+
+    for (auto& p : presets) {
+        if (GetBuiltinPresetIndex(p.name) == idx) {
+            std::string keepName = p.name;
+            p = fresh;
+            p.name = keepName;
+            return true;
+        }
+    }
+    return false;
+}
+
+void ConfigStore::SnapshotCustomPresetsUnlocked()
+{
+    savedPresetSnapshots.clear();
+    for (const auto& p : presets) {
+        if (!IsBuiltinPreset(p.name)) {
+            savedPresetSnapshots[p.name] = p;
+        }
+    }
+}
+
+bool ConfigStore::IsPresetDirtyUnlocked(const OilPreset& p) const
+{
+    if (IsBuiltinPreset(p.name)) return false;
+    auto it = savedPresetSnapshots.find(p.name);
+    if (it == savedPresetSnapshots.end()) return true;
+    OilCBuffer cur  = PackOilCBuffer(p, true, 0.0f, 0.0f);
+    OilCBuffer snap = PackOilCBuffer(it->second, true, 0.0f, 0.0f);
+    return std::memcmp(&cur, &snap, sizeof(OilCBuffer)) != 0;
+}
+
+bool ConfigStore::RevertPresetUnlocked(const std::string& rawName)
+{
+    if (rawName.empty()) return false;
+    if (IsBuiltinPreset(rawName)) {
+        return ResetBuiltinPresetUnlocked(rawName);
+    }
+    auto it = savedPresetSnapshots.find(rawName);
+    if (it == savedPresetSnapshots.end()) return false;
+    for (auto& p : presets) {
+        if (p.name == rawName) {
+            p = it->second;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char* ConfigStore::LocalizePresetName(const std::string& rawName) const
 {
     struct BuiltinPresetMap {
@@ -608,10 +696,9 @@ const char* ConfigStore::LocalizePresetName(const std::string& rawName) const
         { "preset.silk_satin",      "丝绸/缎面服装柔光", "Silk / Satin Garment" },
         { "preset.latex_leather",   "漆皮/胶衣高光",     "Latex / Gloss Leather" },
     };
-    for (const auto& b : kBuiltins) {
-        if (rawName == b.zh || rawName == b.en) {
-            return T(b.key, b.zh, b.en);
-        }
+    int idx = GetBuiltinPresetIndex(rawName);
+    if (idx >= 0 && idx < 6) {
+        return T(kBuiltins[idx].key, kBuiltins[idx].zh, kBuiltins[idx].en);
     }
     return rawName.c_str();
 }
@@ -638,15 +725,16 @@ bool ConfigStore::Load()
     ScanLanguagesUnlocked();
     LoadLanguageUnlocked(language);
 
+    // Built-in presets are always initialized fresh from factory defaults (read-only on disk)
+    EnsureDefaultPresets();
+
     std::ifstream ifs(m_configPath);
     if (!ifs.is_open()) {
-        EnsureDefaultPresets();
         Log("Config not found, creating default config at %s", m_configPath.c_str());
         json root;
         root["globalEnabled"] = globalEnabled;
         root["toggleKey"] = toggleKey;
         root["presets"] = json::array();
-        for (const auto& p : presets) root["presets"].push_back(PresetToJson(p));
         root["rules"] = json::array();
         std::ofstream ofs(m_configPath);
         if (ofs) ofs << root.dump(2);
@@ -662,7 +750,11 @@ bool ConfigStore::Load()
 
         if (root.contains("presets") && root["presets"].is_array()) {
             for (const auto& item : root["presets"]) {
-                presets.push_back(PresetFromJson(item));
+                OilPreset p = PresetFromJson(item);
+                // Ignore any saved copies of built-in presets so factory defaults stay clean & read-only
+                if (!p.name.empty() && !IsBuiltinPreset(p.name)) {
+                    presets.push_back(std::move(p));
+                }
             }
         }
         if (root.contains("rules") && root["rules"].is_array()) {
@@ -678,16 +770,15 @@ bool ConfigStore::Load()
                 }
             }
         }
-        EnsureDefaultPresets();
-        // INI overrides ToggleKey / GlobalEnabled so user edits to StockingOilSKSE.ini always take effect
+        // INI overrides ToggleKey / GlobalEnabled so user edits to StockingOil.ini always take effect
         LoadIniUnlocked();
         LoadLanguageUnlocked(language);
-        Log("Loaded %zu presets and %zu target rules (ToggleKey=%s, Lang=%s).",
-            presets.size(), rules.size(), FormatKeyName(toggleKey).c_str(), language.c_str());
+        SnapshotCustomPresetsUnlocked();
+        Log("Loaded %zu presets (6 built-in + %zu custom) and %zu target rules (ToggleKey=%s, Lang=%s).",
+            presets.size(), presets.size() >= 6 ? presets.size() - 6 : 0, rules.size(), FormatKeyName(toggleKey).c_str(), language.c_str());
         return true;
     } catch (const std::exception& e) {
         Log("ERROR parsing config.json: %s", e.what());
-        EnsureDefaultPresets();
         LoadIniUnlocked();
         return false;
     }
@@ -704,9 +795,14 @@ bool ConfigStore::Save()
     root["playerOnlyEffect"] = playerOnlyEffect;
     root["toggleKey"]        = toggleKey;
 
+    // Only persist custom user presets; built-in presets remain strictly read-only factory defaults
     root["presets"] = json::array();
+    size_t customCount = 0;
     for (const auto& p : presets) {
-        root["presets"].push_back(PresetToJson(p));
+        if (!IsBuiltinPreset(p.name)) {
+            root["presets"].push_back(PresetToJson(p));
+            ++customCount;
+        }
     }
 
     root["rules"] = json::array();
@@ -726,7 +822,8 @@ bool ConfigStore::Save()
         return false;
     }
     ofs << root.dump(2);
-    Log("Saved %zu presets and %zu target rules.", presets.size(), rules.size());
+    SnapshotCustomPresetsUnlocked();
+    Log("Saved %zu custom presets and %zu target rules (built-in presets kept read-only).", customCount, rules.size());
     return true;
 }
 
@@ -734,6 +831,12 @@ OilPreset* ConfigStore::FindPreset(const std::string& name)
 {
     for (auto& p : presets) {
         if (p.name == name) return &p;
+    }
+    int bi = GetBuiltinPresetIndex(name);
+    if (bi >= 0) {
+        for (auto& p : presets) {
+            if (GetBuiltinPresetIndex(p.name) == bi) return &p;
+        }
     }
     return presets.empty() ? nullptr : &presets[0];
 }

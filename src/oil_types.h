@@ -32,7 +32,10 @@ struct OilPreset
     float tintPreserve         = 0.00f;  // 边缘本色增厚比例 (0=黑丝暗边, 1=白丝/彩丝本色增厚)
 
     // 底色与细节 (Albedo, Normal, SpecAA)
-    float blackDye             = 0.25f;  // 黑色底染比例 (0 ~ 1)
+    float blackDye             = 0.25f;  // 底色染色强度 (0 ~ 1)
+    float dyeColorR            = 0.00f;  // 自定义染色颜色 R (默认纯黑 0,0,0)
+    float dyeColorG            = 0.00f;  // 自定义染色颜色 G
+    float dyeColorB            = 0.00f;  // 自定义染色颜色 B
     float baseGain             = 1.10f;  // 贴图颜色亮度 (0.05 ~ 1.5)
     float normalStrength       = 0.50f;  // 法线贴图强度 (0 ~ 1)
     float specularAA           = 1.50f;  // 高光防闪烁强度 (0 ~ 2)
@@ -41,19 +44,20 @@ struct OilPreset
     float suppressEmission     = 1.00f;  // 压制材质自发光 (0 or 1)
 };
 
-// Matches cbuffer StockingOilCB : register(b13) in StockingOil.hlsli (128 bytes = 8 float4)
+// Matches cbuffer StockingOilCB : register(b13) in StockingOilOverlay.hlsl (144 bytes = 9 float4)
 struct alignas(16) OilCBuffer
 {
     float surface[4];        // (Enabled, NormalStrength, BaseGain, OpacityExponent)
     float lobes[4];          // (FineWeight, FineRoughness, BroadRoughness, Anisotropy)
     float optics[4];         // (NativeSpecular, Smoothness, FiberRotationRad, SpecularGain)
-    float finish[4];         // (FineReflectionGain, BroadReflectionGain, BlackDye, EnvironmentGain)
+    float finish[4];         // (FineReflectionGain, BroadReflectionGain, DyeStrength, EnvironmentGain)
     float fabric[4];         // (AlphaReflectionPower, AlphaReflectionInfluence, SpecularAA, SuppressEmission)
     float angleOpacity[4];   // (EdgeOpacityStrength, EdgeOpacityPower, EdgeOpacityMaxPath, FrontOpacityScale)
     float opacityControl[4]; // (FresnelOpacity, FresnelBaseOpacity, HighlightAmount, TimeSec)
-    float reserved[4];       // (0, 0, 0, 0)
+    float reserved[4];       // (IsModelSpaceNormal, TintPreserve, 0, 0)
+    float dyeColor[4];       // (DyeR, DyeG, DyeB, 0)
 };
-static_assert(sizeof(OilCBuffer) == 128, "OilCBuffer must be 128 bytes");
+static_assert(sizeof(OilCBuffer) == 144, "OilCBuffer must be 144 bytes");
 
 inline OilCBuffer PackOilCBuffer(const OilPreset& p, bool enabled, float highlightAmount, float timeSec)
 {
@@ -95,6 +99,11 @@ inline OilCBuffer PackOilCBuffer(const OilPreset& p, bool enabled, float highlig
     cb.opacityControl[3] = timeSec;
 
     cb.reserved[1] = std::clamp(p.tintPreserve, 0.0f, 1.0f);
+
+    cb.dyeColor[0] = std::clamp(p.dyeColorR, 0.0f, 1.0f);
+    cb.dyeColor[1] = std::clamp(p.dyeColorG, 0.0f, 1.0f);
+    cb.dyeColor[2] = std::clamp(p.dyeColorB, 0.0f, 1.0f);
+    cb.dyeColor[3] = 0.0f;
 
     return cb;
 }
