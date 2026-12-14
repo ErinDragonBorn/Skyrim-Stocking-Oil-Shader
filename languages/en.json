@@ -3,7 +3,7 @@
   "smf.section": "StockingOil Shader",
   "smf.page_settings": "Settings & Hotkey",
   "smf.page_tuning": "Garments & Tuning",
-  "win.title": "StockingOil Shader (SKSE 1.1.2)",
+  "win.title": "StockingOil Shader (SKSE 1.1.3)",
 
   "bar.master_enable": "Master Enable",
   "bar.player_only": "Player Only",
