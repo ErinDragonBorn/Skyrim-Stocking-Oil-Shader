@@ -164,7 +164,18 @@ namespace SMFBridge
         return (GetTickCount64() - last) < 1000ULL;
     }
 
-    static void SMFSlider(const char* label, float* v, float vmin, float vmax, float defVal, const char* fmt = "%.2f")
+    static void ShowTooltip(const char* tip)
+    {
+        if (!tip || !tip[0]) return;
+        if (s_api.IsItemHovered && s_api.BeginTooltip && s_api.EndTooltip && s_api.IsItemHovered(0)) {
+            if (s_api.BeginTooltip()) {
+                s_api.Text("%s", tip);
+                s_api.EndTooltip();
+            }
+        }
+    }
+
+    static void SMFSlider(const char* label, float* v, float vmin, float vmax, float defVal, const char* fmt = "%.2f", const char* tooltip = nullptr)
     {
         if (s_api.SetNextItemWidth && s_api.GetContentRegionAvail) {
             ImVec2 avail{0.0f, 0.0f};
@@ -176,6 +187,7 @@ namespace SMFBridge
         if (s_api.IsItemClicked && s_api.IsItemClicked(1)) {
             *v = defVal;
         }
+        ShowTooltip(tooltip);
     }
 
     static void RenderStockingsBody(bool isFloating)
@@ -261,10 +273,10 @@ namespace SMFBridge
                 }
             }
             if (s_api.BeginChild("StockOilLeft", ImVec2{leftW, 0.0f}, 1 /* Borders */, 0)) {
-                s_api.TextColored(ImVec4{0.45f, 0.85f, 1.0f, 1.0f}, "%s", T("left.title", "第一步：勾选你的服装/丝袜部件", "Step 1: Check your garment / stocking part"));
-                s_api.TextDisabled("%s", T("left.hint", "鼠标移到名字上，游戏里会闪青色光！", "Hover a part to highlight it cyan in-game!"));
-                s_api.Checkbox(T("left.armor_only", "仅显示服装 (过滤身体/头发/脸/眼)", "Armor Only (Hide Body/Hair/Face/Eye)"), &s_skinnedOnly);
-                s_api.Checkbox(T("left.player_only_scan", "仅扫描玩家本人 (隐藏其他NPC)", "Player Only (Hide NPCs)"), &s_playerOnlyScan);
+                s_api.TextColored(ImVec4{0.45f, 0.85f, 1.0f, 1.0f}, "%s", T("left.title", "服装/丝袜部件", "Garment / Stocking Parts"));
+                s_api.Checkbox(T("left.armor_only", "仅显示服装", "Armor Only"), &s_skinnedOnly);
+                s_api.SameLine(0.0f, 12.0f);
+                s_api.Checkbox(T("left.player_only_scan", "仅扫描玩家", "Player Only"), &s_playerOnlyScan);
                 if (s_api.InputTextWithHint) {
                     if (s_api.SetNextItemWidth) s_api.SetNextItemWidth(-1.0f);
                     s_api.InputTextWithHint("##search", T("left.search_hint", "搜索服装名/部件名/贴图...", "Search armor / shape / texture..."), s_searchBuf, sizeof(s_searchBuf), 0, nullptr, nullptr);
@@ -607,27 +619,44 @@ namespace SMFBridge
                     OilPreset defVal;
 
                     if (s_api.CollapsingHeader(T("sec.specular", "油光亮带与高光反射", "Oil Sheen & Anisotropic Specular"), 32)) {
-                        SMFSlider(T("s.fine_gain", "纵向亮带强度", "Fine Reflection Gain"), &activePreset->fineReflectionGain, 0.0f, 8.0f, defVal.fineReflectionGain);
-                        SMFSlider(T("s.broad_gain", "宽亮面强度", "Broad Reflection Gain"), &activePreset->broadReflectionGain, 0.0f, 1.0f, defVal.broadReflectionGain);
-                        SMFSlider(T("s.spec_gain", "直射高光总强度", "Direct Specular Gain"), &activePreset->specularGain, 0.0f, 4.0f, defVal.specularGain);
-                        SMFSlider(T("s.env_gain", "环境反射倍率", "Environment Reflection"), &activePreset->environmentGain, 0.0f, 1.5f, defVal.environmentGain);
-                        SMFSlider(T("s.fine_rough", "亮带粗糙度", "Fine Roughness"), &activePreset->fineRoughness, 0.055f, 1.0f, defVal.fineRoughness, "%.3f");
-                        SMFSlider(T("s.broad_rough", "宽高光粗糙度", "Broad Roughness"), &activePreset->broadRoughness, 0.055f, 1.0f, defVal.broadRoughness, "%.3f");
-                        SMFSlider(T("s.fine_weight", "细高光占比", "Fine Lobe Weight"), &activePreset->fineWeight, 0.0f, 1.0f, defVal.fineWeight);
-                        SMFSlider(T("s.aniso", "纤维各向异性", "Fiber Anisotropy"), &activePreset->anisotropy, -0.98f, 0.98f, defVal.anisotropy);
-                        SMFSlider(T("s.fiber_rot", "纤维旋转角度", "Fiber Rotation (Deg)"), &activePreset->fiberRotationDegrees, -180.0f, 180.0f, defVal.fiberRotationDegrees, "%.1f");
-                        SMFSlider(T("s.f0", "基础反射率 (F0)", "Base Reflectance (F0)"), &activePreset->nativeSpecular, 0.0f, 0.25f, defVal.nativeSpecular, "%.3f");
+                        SMFSlider(T("s.fine_gain", "纵向亮带强度", "Fine Reflection Gain"), &activePreset->fineReflectionGain, 0.0f, 8.0f, defVal.fineReflectionGain, "%.2f",
+                            T("st.fine_gain", "细长油光亮带的亮度。越高越有强油光/拉丝感（右键重置）", "Brightness of the sharp anisotropic oil sheen band. Higher = stronger glossy streaks (Right-click to reset)"));
+                        SMFSlider(T("s.broad_gain", "宽亮面强度", "Broad Reflection Gain"), &activePreset->broadReflectionGain, 0.0f, 1.0f, defVal.broadReflectionGain, "%.2f",
+                            T("st.broad_gain", "大面积柔和反光的强度。想要锐利细线条（如VRC油丝）可调低至0~0.08", "Broad soft reflection strength. Keep low (0~0.08) for sharp, crisp silk highlight lines"));
+                        SMFSlider(T("s.spec_gain", "直射高光总强度", "Direct Specular Gain"), &activePreset->specularGain, 0.0f, 4.0f, defVal.specularGain, "%.2f",
+                            T("st.spec_gain", "所有高光的总倍率（同时影响太阳光、火把点光源与环境油光）", "Master multiplier for all oil specular highlights (sun, point lights, and ambient sheen)"));
+                        SMFSlider(T("s.env_gain", "环境反射倍率", "Environment Reflection"), &activePreset->environmentGain, 0.0f, 1.5f, defVal.environmentGain, "%.2f",
+                            T("st.env_gain", "室内/阴天无强直射光时的柔和油光亮度。室内觉得不够亮可适当拉高", "Ambient oil sheen in interiors/shade without direct sunlight. Raise if indoor sheen looks dim"));
+                        SMFSlider(T("s.fine_rough", "亮带粗糙度", "Fine Roughness"), &activePreset->fineRoughness, 0.055f, 1.0f, defVal.fineRoughness, "%.3f",
+                            T("st.fine_rough", "控制油光亮带的粗细与锐利度：越小越细越锐利（拉丝线感），越大越宽越柔和", "Controls sharpness/width of the oil band: lower = thinner, sharper highlight lines; higher = wider & softer"));
+                        SMFSlider(T("s.broad_rough", "宽高光粗糙度", "Broad Roughness"), &activePreset->broadRoughness, 0.055f, 1.0f, defVal.broadRoughness, "%.3f",
+                            T("st.broad_rough", "宽亮面反光的柔和程度，数值越小越像漆皮/胶衣，越大越像哑光布料", "Roughness of the broad sheen lobe. Lower = latex/glossy leather; higher = matte fabric"));
+                        SMFSlider(T("s.fine_weight", "细高光占比", "Fine Lobe Weight"), &activePreset->fineWeight, 0.0f, 1.0f, defVal.fineWeight, "%.2f",
+                            T("st.fine_weight", "细亮带与宽亮面的比例。拉高会让反光更集中在细长油光线上", "Balance between sharp oil band and broad sheen. Higher = more focused glossy lines"));
+                        SMFSlider(T("s.aniso", "纤维各向异性", "Fiber Anisotropy"), &activePreset->anisotropy, -0.98f, 0.98f, defVal.anisotropy, "%.2f",
+                            T("st.aniso", "控制高光拉伸方向与细长程度：接近±0.9时高光拉成长条线，0为普通圆形高光", "Stretches highlights along fiber direction: near +-0.9 creates long silk lines; 0 = round specular"));
+                        SMFSlider(T("s.fiber_rot", "纤维旋转角度", "Fiber Rotation (Deg)"), &activePreset->fiberRotationDegrees, -180.0f, 180.0f, defVal.fiberRotationDegrees, "%.1f",
+                            T("st.fiber_rot", "旋转高光亮带的方向（如0°与90°可切换纵向/横向反光带，适配不同UV贴图）", "Rotates highlight streak orientation (e.g. 0 vs 90 deg switches vertical/horizontal bands)"));
+                        SMFSlider(T("s.f0", "基础反射率 (F0)", "Base Reflectance (F0)"), &activePreset->nativeSpecular, 0.0f, 0.25f, defVal.nativeSpecular, "%.3f",
+                            T("st.f0", "材质正面基础反光率：普通丝袜约0.04~0.06，漆皮/乳胶可调高至0.08~0.12", "Base front-facing reflectance: ~0.04-0.06 for nylon stockings, ~0.08-0.12 for latex/leather"));
                     }
                     if (s_api.CollapsingHeader(T("sec.opacity", "透肉质感与暗边增厚", "Sheerness & Dark-Edge Opacity"), 32)) {
-                        SMFSlider(T("s.base_cover", "整条丝袜覆盖感", "Base Coverage"), &activePreset->fresnelBaseOpacity, 0.0f, 1.0f, defVal.fresnelBaseOpacity);
-                        SMFSlider(T("s.fresnel_op", "覆盖与暗边总量", "Total Fresnel Opacity"), &activePreset->fresnelOpacity, 0.0f, 1.0f, defVal.fresnelOpacity);
-                        SMFSlider(T("s.edge_str", "暗边增厚强度", "Edge Opacity Strength"), &activePreset->edgeOpacityStrength, 0.0f, 1.0f, defVal.edgeOpacityStrength);
-                        SMFSlider(T("s.edge_pow", "暗边过渡曲线", "Edge Opacity Power"), &activePreset->edgeOpacityPower, 0.25f, 8.0f, defVal.edgeOpacityPower);
-                        SMFSlider(T("s.op_exp", "基础透明度曲线", "Opacity Exponent"), &activePreset->opacityExponent, 0.3f, 2.0f, defVal.opacityExponent);
-                        SMFSlider(T("s.tint_preserve", "边缘本色增厚 (白丝/彩丝)", "Tint-Preserving Edge (White/Color)"), &activePreset->tintPreserve, 0.0f, 1.0f, defVal.tintPreserve);
+                        SMFSlider(T("s.base_cover", "整条丝袜覆盖感", "Base Coverage"), &activePreset->fresnelBaseOpacity, 0.0f, 1.0f, defVal.fresnelBaseOpacity, "%.2f",
+                            T("st.base_cover", "增强超薄/纹身丝袜正面的整体厚实感与覆盖度", "Increases overall coverage/thickness on sheer and SlaveTats stockings"));
+                        SMFSlider(T("s.fresnel_op", "覆盖与暗边总量", "Total Fresnel Opacity"), &activePreset->fresnelOpacity, 0.0f, 1.0f, defVal.fresnelOpacity, "%.2f",
+                            T("st.fresnel_op", "边缘增厚/暗边轮廓的总开关倍率，设为0可完全关闭边缘增厚", "Master multiplier for grazing-angle edge thickening. Set to 0 to disable edge contour"));
+                        SMFSlider(T("s.edge_str", "暗边增厚强度", "Edge Opacity Strength"), &activePreset->edgeOpacityStrength, 0.0f, 1.0f, defVal.edgeOpacityStrength, "%.2f",
+                            T("st.edge_str", "腿部两侧轮廓边缘变厚变深的强度（做出中间透肉、两边厚实的丝袜层次）", "Strength of leg contour thickening at grazing angles (sheer center, thick edges)"));
+                        SMFSlider(T("s.edge_pow", "暗边过渡曲线", "Edge Opacity Power"), &activePreset->edgeOpacityPower, 0.25f, 8.0f, defVal.edgeOpacityPower, "%.2f",
+                            T("st.edge_pow", "控制边缘增厚的范围：数值越小暗边越宽，越大则只集中在最边缘轮廓", "Controls edge falloff width: lower = wider dark edge; higher = tighter rim at silhouette"));
+                        SMFSlider(T("s.op_exp", "基础透明度曲线", "Opacity Exponent"), &activePreset->opacityExponent, 0.3f, 2.0f, defVal.opacityExponent, "%.2f",
+                            T("st.op_exp", "控制贴图透明度对暗边的影响：越小超薄纹身丝袜越容易显现暗边", "Maps texture alpha to edge opacity: lower values give stronger edges on ultra-sheer overlays"));
+                        SMFSlider(T("s.tint_preserve", "边缘本色增厚 (白丝/彩丝)", "Tint-Preserving Edge (White/Color)"), &activePreset->tintPreserve, 0.0f, 1.0f, defVal.tintPreserve, "%.2f",
+                            T("st.tint_preserve", "0=黑丝暗边压黑；调高(0.7~1.0)让白丝/肉丝/彩丝边缘按本色增厚而不发灰", "0 = dark edges for black stockings; raise (0.7~1.0) so white/nude/colored stockings thicken in their own color"));
                     }
                     if (s_api.CollapsingHeader(T("sec.detail", "底色、法线与防闪烁", "Albedo, Normal & Specular AA"), 32)) {
-                        SMFSlider(T("s.black_dye", "底色染色强度", "Base Dye Strength"), &activePreset->blackDye, 0.0f, 1.0f, defVal.blackDye);
+                        SMFSlider(T("s.black_dye", "底色染色强度", "Base Dye Strength"), &activePreset->blackDye, 0.0f, 1.0f, defVal.blackDye, "%.2f",
+                            T("st.black_dye", "给丝袜染色的浓淡程度。默认染纯黑可加深黑丝/纹身丝袜黑度，搭配下方取色器可染任意颜色", "Strength of base dyeing. Deepens black/tattoo stockings when black, or dyes any color with the picker below"));
                         if (s_api.ColorEdit3) {
                             if (s_api.SetNextItemWidth && s_api.GetContentRegionAvail) {
                                 ImVec2 avail{300.0f, 0.0f};
@@ -645,9 +674,12 @@ namespace SMFBridge
                                 activePreset->dyeColorG = 0.0f;
                                 activePreset->dyeColorB = 0.0f;
                             }
+                            ShowTooltip(T("st.dye_color", "左键点击色块弹出色轮自由染色；右键点击一键重置回纯黑", "Left-click swatch to open Hue Wheel color picker; Right-click to reset to pure black"));
                         }
-                        SMFSlider(T("s.norm_str", "法线贴图强度", "Normal Map Strength"), &activePreset->normalStrength, 0.0f, 1.0f, defVal.normalStrength);
-                        SMFSlider(T("s.spec_aa", "高光防闪烁强度", "Specular AA Strength"), &activePreset->specularAA, 0.0f, 2.0f, defVal.specularAA);
+                        SMFSlider(T("s.norm_str", "法线贴图强度", "Normal Map Strength"), &activePreset->normalStrength, 0.0f, 1.0f, defVal.normalStrength, "%.2f",
+                            T("st.norm_str", "服装法线凹凸对油光的影响：调低更光滑顺直，调高更凸显布料褶皱与蕾丝纹理", "How strongly garment normal maps affect highlights: lower = smoother oil bands; higher = sharper folds/lace"));
+                        SMFSlider(T("s.spec_aa", "高光防闪烁强度", "Specular AA Strength"), &activePreset->specularAA, 0.0f, 2.0f, defVal.specularAA, "%.2f",
+                            T("st.spec_aa", "抑制远距离或细密网格上的高光噪点闪烁，一般保持默认 1.5 即可", "Reduces specular shimmering/aliasing on fine meshes at a distance (default ~1.5 works well)"));
                     }
                 }
             }
@@ -700,12 +732,8 @@ namespace SMFBridge
 
             s_api.TextColored(ImVec4{0.45f, 0.85f, 1.0f, 1.0f}, "%s",
                 T("set.header",
-                  "丝袜油光着色器 (StockingOil SKSE 1.0) - 基础设置、语言与快捷键",
-                  "StockingOil Shader (SKSE 1.0) - Settings, Language & Hotkey"));
-            s_api.TextDisabled("%s",
-                T("set.hint",
-                  "修改语言或快捷键会自动写入 SKSE\\Plugins\\StockingOilSKSE.ini（语言包位于 SKSE\\Plugins\\StockingOil Language\\）",
-                  "Language and hotkey changes save to SKSE\\Plugins\\StockingOilSKSE.ini (packs in SKSE\\Plugins\\StockingOil Language\\)"));
+                  "丝袜油光着色器 - 基础设置、语言与快捷键",
+                  "StockingOil Shader - Settings, Language & Hotkey"));
             s_api.Separator();
 
             s_api.Checkbox(T("set.enable", "启用丝袜油光总开关", "Enable StockingOil Shader"), &store.globalEnabled);

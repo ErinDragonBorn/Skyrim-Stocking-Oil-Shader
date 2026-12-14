@@ -74,6 +74,7 @@ public:
     static std::string ToLowerAscii(const std::string& s);
     static std::string ExtractFileName(const std::string& path);
     static std::string SanitizeUtf8(const char* raw);
+    static std::string CanonicalizeShapeName(const std::string& raw);
 
 private:
     ConfigStore() = default;
@@ -85,6 +86,7 @@ private:
     std::string m_configPath;
     std::string m_iniPath;
     std::string m_logPath;
+    std::unordered_map<std::string, bool> m_loggedFallbackEvents;
     void LoadIniUnlocked();
     void SaveIniUnlocked();
     void LoadLanguageUnlocked(const std::string& code);

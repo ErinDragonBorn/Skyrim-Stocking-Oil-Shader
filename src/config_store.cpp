@@ -34,6 +34,83 @@ std::string ConfigStore::ExtractFileName(const std::string& path)
     return path.substr(pos + 1);
 }
 
+static bool IsHexDigitAscii(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+// Canonicalizes RaceMenu/Skyrim runtime node names such as "(FE182B57)[1]/ (FE182B6F) [100%]"
+// so ESL/ESP load-order shifts, slot index changes, or character weight changes still match saved rules:
+// - "(FEXXXYYY)" (light plugin FormID) -> "(fe*yyy)" (masks 12-bit light load index, keeps 12-bit local ID)
+// - "(XXYYYYYY)" (full plugin FormID)  -> "(*yyyyyy)" (masks 8-bit load index, keeps 24-bit local ID)
+// - "[123]" (slot index)               -> "[slot]"
+// - "[100%]" (weight %)                -> "[wt]"
+// - ignores ASCII case & whitespace
+std::string ConfigStore::CanonicalizeShapeName(const std::string& raw)
+{
+    std::string s = ToLowerAscii(raw);
+    std::string out;
+    out.reserve(s.size());
+
+    size_t i = 0;
+    const size_t n = s.size();
+    while (i < n) {
+        char c = s[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++i;
+            continue;
+        }
+        // Check for "(XXXXXXXX)" 8-hex-digit runtime FormID
+        if (c == '(' && i + 9 < n && s[i + 9] == ')') {
+            bool allHex = true;
+            for (size_t k = 1; k <= 8; ++k) {
+                if (!IsHexDigitAscii(s[i + k])) {
+                    allHex = false;
+                    break;
+                }
+            }
+            if (allHex) {
+                if (s[i + 1] == 'f' && s[i + 2] == 'e') {
+                    // ESL light plugin: keep "fe*" + last 3 hex digits (12-bit local record ID)
+                    out += "(fe*";
+                    out.append(s, i + 6, 3);
+                    out += ')';
+                } else {
+                    // Full plugin: keep "*" + last 6 hex digits (24-bit local record ID)
+                    out += "(*";
+                    out.append(s, i + 3, 6);
+                    out += ')';
+                }
+                i += 10;
+                continue;
+            }
+        }
+        // Check for "[digits]" (slot) or "[digits%]" (weight percentage)
+        if (c == '[') {
+            size_t closePos = s.find(']', i + 1);
+            if (closePos != std::string::npos && closePos > i + 1) {
+                bool isPct = (s[closePos - 1] == '%');
+                size_t numEnd = isPct ? (closePos - 1) : closePos;
+                bool allDigits = (numEnd > i + 1);
+                for (size_t k = i + 1; k < numEnd; ++k) {
+                    if (s[k] < '0' || s[k] > '9') {
+                        allDigits = false;
+                        break;
+                    }
+                }
+                if (allDigits) {
+                    out += isPct ? "[wt]" : "[slot]";
+                    i = closePos + 1;
+                    continue;
+                }
+            }
+        }
+        out.push_back(c);
+        ++i;
+    }
+    return out;
+}
+
 // Guarantees valid UTF-8 for ImGui & JSON regardless of ESP language (English/Chinese/Japanese/ANSI)
 std::string ConfigStore::SanitizeUtf8(const char* raw)
 {
@@ -847,12 +924,48 @@ TargetRule* ConfigStore::FindRule(const std::string& shapeName, const std::strin
     std::string diffL  = ToLowerAscii(diffusePath);
     std::string fileL  = ToLowerAscii(ExtractFileName(diffusePath));
 
+    // Pass 1 (Fast path): exact shape name + diffuse filter
     for (auto& r : rules) {
         if (ToLowerAscii(r.shapeName) != shapeL) continue;
         if (r.diffuseFilter.empty()) return &r;
         std::string filtL = ToLowerAscii(r.diffuseFilter);
         if (fileL == filtL || diffL.find(filtL) != std::string::npos) {
             return &r;
+        }
+    }
+
+    // Pass 2 (Fallback): canonicalized FormID / slot / weight match + mandatory diffuse filter
+    if (fileL.empty() && diffL.empty()) {
+        return nullptr;
+    }
+    std::string canonShape;
+    bool computedCanon = false;
+
+    for (auto& r : rules) {
+        if (r.diffuseFilter.empty()) continue;
+        std::string filtL = ToLowerAscii(r.diffuseFilter);
+        if (!(fileL == filtL || diffL.find(filtL) != std::string::npos)) {
+            continue;
+        }
+
+        if (!computedCanon) {
+            canonShape = CanonicalizeShapeName(shapeName);
+            computedCanon = true;
+        }
+        std::string canonRule = CanonicalizeShapeName(r.shapeName);
+        if (!canonShape.empty() && canonRule == canonShape) {
+            std::string logKey = "M|" + shapeL + "|" + ToLowerAscii(r.shapeName);
+            if (m_loggedFallbackEvents.size() < 256 && m_loggedFallbackEvents.emplace(logKey, true).second) {
+                Log("[RuleFallback] Matched shifted shape '%s' -> saved rule '%s' (canonical='%s', diffuse='%s')",
+                    shapeName.c_str(), r.shapeName.c_str(), canonShape.c_str(), fileL.c_str());
+            }
+            return &r;
+        } else {
+            std::string logKey = "N|" + shapeL + "|" + fileL + "|" + ToLowerAscii(r.shapeName);
+            if (m_loggedFallbackEvents.size() < 256 && m_loggedFallbackEvents.emplace(logKey, true).second) {
+                Log("[RuleFallback] Texture '%s' matched rule '%s' (canonical='%s'), but shape '%s' (canonical='%s') did not match.",
+                    fileL.c_str(), r.shapeName.c_str(), canonRule.c_str(), shapeName.c_str(), canonShape.c_str());
+            }
         }
     }
     return nullptr;
@@ -865,9 +978,13 @@ const OilPreset* ConfigStore::MatchRuleAndPreset(const std::string& shapeName, c
     std::string shapeL = ToLowerAscii(shapeName);
     std::string fileL  = ToLowerAscii(ExtractFileName(diffusePath));
 
-    if (!highlightShape.empty() && ToLowerAscii(highlightShape) == shapeL) {
-        if (highlightDiffuse.empty() || ToLowerAscii(highlightDiffuse) == fileL) {
-            outHighlighted = true;
+    if (!highlightShape.empty()) {
+        bool diffOk = highlightDiffuse.empty() || ToLowerAscii(highlightDiffuse) == fileL;
+        if (diffOk) {
+            if (ToLowerAscii(highlightShape) == shapeL ||
+                (!highlightDiffuse.empty() && CanonicalizeShapeName(highlightShape) == CanonicalizeShapeName(shapeName))) {
+                outHighlighted = true;
+            }
         }
     }
 
