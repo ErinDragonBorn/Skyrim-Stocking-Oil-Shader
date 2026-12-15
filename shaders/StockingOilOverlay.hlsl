@@ -6,9 +6,11 @@
 Texture2D<float4> TexColorSampler      : register(t0);
 Texture2D<float4> TexNormalSampler     : register(t1);
 Texture2D<float4> TexShadowMaskSampler : register(t14);
+Texture2D<float4> TexExtNormalSampler  : register(t15);
 
-SamplerState SampColorSampler  : register(s0);
-SamplerState SampNormalSampler : register(s1);
+SamplerState SampColorSampler     : register(s0);
+SamplerState SampNormalSampler    : register(s1);
+SamplerState SampExtNormalSampler : register(s15);
 
 // Native Skyrim SE/AE BSLightingShader PerGeometry constant buffer (bound by game engine)
 cbuffer PerGeometry : register(b2)
@@ -41,8 +43,9 @@ cbuffer StockingOilCB : register(b13)
     float4 OilFabric;          // x=AlphaReflectionPower, y=AlphaReflectionInfluence, z=SpecularAA, w=SuppressEmission
     float4 OilAngleOpacity;    // x=EdgeOpacityStrength, y=EdgeOpacityPower, z=EdgeOpacityMaxPath, w=FrontOpacityScale
     float4 OilOpacityControl;  // x=FresnelOpacity, y=FresnelBaseOpacity, z=HighlightAmount, w=TimeSec
-    float4 OilReserved;        // x=IsModelSpaceNormal (1.0 if MSN), y=TintPreserve (0..1 for white/colored stockings)
+    float4 OilReserved;        // x=IsModelSpaceNormal (1.0 if MSN), y=TintPreserve, z=WeaveStrength, w=WeaveScale
     float4 OilDyeColor;        // rgb=Custom Dye Color (default 0,0,0 = pure black)
+    float4 OilExtNormal;       // x=ExtNormalStrength, y=ExtNormalTiling, z=ExtNormalFlipY, w=HasExtNormal
 };
 
 struct PS_INPUT
@@ -246,11 +249,41 @@ float4 main(PS_INPUT input) : SV_Target0
         geoN = -geoN;
     }
 
-    // Rotated fiber tangent/bitangent frame + screen-space Specular AA
+    // Surface tangent/bitangent frame
     float3 fallbackAxis = (abs(N.z) < 0.999) ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.0, 1.0);
     float3 fallbackT    = SafeNormalize(cross(fallbackAxis, N), float3(1.0, 0.0, 0.0));
     float3 T0           = SafeNormalize(rawT - N * dot(rawT, N), fallbackT);
     float3 B0           = SafeNormalize(cross(N, T0), float3(0.0, 1.0, 0.0));
+
+    // Optional External Fabric Normal Map overlay (t15/s15, mipmapped & wrap-tiled)
+    bool normalPerturbed = false;
+    if (OilExtNormal.w > 0.5 && OilExtNormal.x > 0.001) {
+        float3 extN = TexExtNormalSampler.Sample(SampExtNormalSampler, input.TexCoord0 * max(OilExtNormal.y, 1.0)).xyz * 2.0 - 1.0;
+        if (OilExtNormal.z > 0.5) {
+            extN.y = -extN.y;
+        }
+        float extStr = saturate(OilExtNormal.x) * 0.85;
+        N = SafeNormalize(N + (T0 * extN.x + B0 * extN.y) * extStr, N);
+        normalPerturbed = true;
+    }
+
+    // Optional Procedural Nylon Micro-Weave (distance-antialiased via fwidth to prevent moire)
+    if (OilReserved.z > 0.001) {
+        float2 wUV   = input.TexCoord0 * max(OilReserved.w, 20.0);
+        float2 fw    = fwidth(wUV);
+        float  wAA   = saturate(1.0 - smoothstep(0.18, 0.55, max(fw.x, fw.y)));
+        float2 phase = wUV * (2.0 * PI);
+        float  nx    = sin(phase.x) * (0.65 + 0.35 * cos(phase.y));
+        float  ny    = sin(phase.y) * (0.65 + 0.35 * cos(phase.x));
+        float  wStr  = saturate(OilReserved.z) * wAA * 0.28;
+        N = SafeNormalize(N + (T0 * nx + B0 * ny) * wStr, N);
+        normalPerturbed = true;
+    }
+
+    if (normalPerturbed) {
+        T0 = SafeNormalize(T0 - N * dot(T0, N), fallbackT);
+        B0 = SafeNormalize(cross(N, T0), float3(0.0, 1.0, 0.0));
+    }
 
     float s, c;
     sincos(OilOptics.z, s, c);

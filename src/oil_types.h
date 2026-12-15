@@ -42,9 +42,17 @@ struct OilPreset
     float alphaReflectionPower = 2.50f;  // 厚薄反射曲线 (0.05 ~ 8)
     float alphaReflectionInfl  = 0.65f;  // 贴图厚薄影响反射 (0 ~ 1)
     float suppressEmission     = 1.00f;  // 压制材质自发光 (0 or 1)
+
+    // 程序化微编织 & 外置织物法线 (Procedural Micro-Weave & External Fabric Normal)
+    float       weaveStrength     = 0.00f; // 微编织强度 (0 ~ 1, 默认0关闭)
+    float       weaveScale        = 140.0f;// 微编织密度 (20 ~ 400)
+    std::string extNormalFile;             // 外置法线文件名 (SKSE\Plugins\StockingOil Textures\, 空=关闭)
+    float       extNormalStrength = 0.60f; // 外置法线强度 (0 ~ 1)
+    float       extNormalTiling   = 12.0f; // 外置法线密度 (1 ~ 64)
+    bool        extNormalFlipY    = false; // 翻转Y轴 (OpenGL法线适配)
 };
 
-// Matches cbuffer StockingOilCB : register(b13) in StockingOilOverlay.hlsl (144 bytes = 9 float4)
+// Matches cbuffer StockingOilCB : register(b13) in StockingOilOverlay.hlsl (160 bytes = 10 float4)
 struct alignas(16) OilCBuffer
 {
     float surface[4];        // (Enabled, NormalStrength, BaseGain, OpacityExponent)
@@ -54,10 +62,11 @@ struct alignas(16) OilCBuffer
     float fabric[4];         // (AlphaReflectionPower, AlphaReflectionInfluence, SpecularAA, SuppressEmission)
     float angleOpacity[4];   // (EdgeOpacityStrength, EdgeOpacityPower, EdgeOpacityMaxPath, FrontOpacityScale)
     float opacityControl[4]; // (FresnelOpacity, FresnelBaseOpacity, HighlightAmount, TimeSec)
-    float reserved[4];       // (IsModelSpaceNormal, TintPreserve, 0, 0)
+    float reserved[4];       // (IsModelSpaceNormal, TintPreserve, WeaveStrength, WeaveScale)
     float dyeColor[4];       // (DyeR, DyeG, DyeB, 0)
+    float extNormal[4];      // (ExtNormalStrength, ExtNormalTiling, ExtNormalFlipY, HasExtNormal)
 };
-static_assert(sizeof(OilCBuffer) == 144, "OilCBuffer must be 144 bytes");
+static_assert(sizeof(OilCBuffer) == 160, "OilCBuffer must be 160 bytes");
 
 inline OilCBuffer PackOilCBuffer(const OilPreset& p, bool enabled, float highlightAmount, float timeSec)
 {
@@ -99,11 +108,18 @@ inline OilCBuffer PackOilCBuffer(const OilPreset& p, bool enabled, float highlig
     cb.opacityControl[3] = timeSec;
 
     cb.reserved[1] = std::clamp(p.tintPreserve, 0.0f, 1.0f);
+    cb.reserved[2] = std::clamp(p.weaveStrength, 0.0f, 1.0f);
+    cb.reserved[3] = std::clamp(p.weaveScale, 20.0f, 400.0f);
 
     cb.dyeColor[0] = std::clamp(p.dyeColorR, 0.0f, 1.0f);
     cb.dyeColor[1] = std::clamp(p.dyeColorG, 0.0f, 1.0f);
     cb.dyeColor[2] = std::clamp(p.dyeColorB, 0.0f, 1.0f);
     cb.dyeColor[3] = 0.0f;
+
+    cb.extNormal[0] = std::clamp(p.extNormalStrength, 0.0f, 1.0f);
+    cb.extNormal[1] = std::clamp(p.extNormalTiling, 1.0f, 64.0f);
+    cb.extNormal[2] = p.extNormalFlipY ? 1.0f : 0.0f;
+    cb.extNormal[3] = 0.0f; // set to 1.0f by hooks.cpp when extNormal SRV is bound on t15
 
     return cb;
 }

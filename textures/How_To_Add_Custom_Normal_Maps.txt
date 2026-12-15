@@ -1,0 +1,23 @@
+================================================================
+StockingOil - How to Add Custom Fabric Normal Maps
+================================================================
+
+1. Supported Formats & File Names
+   - Use seamless / tileable tangent-space normal maps (the standard blue-purple normal maps).
+   - Supported formats: .png, .jpg, .jpeg, .bmp, .tif, .tiff (PNG recommended, 256x256 to 1024x1024 is ideal).
+   - Any UTF-8 filename is supported (English, Chinese, Japanese, etc.). The file extension is automatically hidden in the in-game dropdown for clean display.
+
+2. How to Add Your Own
+   1) Drop your fabric normal map image into this folder:
+      SKSE\Plugins\StockingOil Textures\
+   2) In-game, open the StockingOil panel and expand "Fabric Micro-Weave & External Normal" at the bottom right.
+   3) Click "Refresh" next to the "External Fabric Normal" dropdown, then select your texture (takes effect immediately without restarting the game).
+
+3. Tips
+   - External Normal Strength: Controls how pronounced the fabric bump looks (0.3 - 0.8 is usually most natural).
+   - External Normal Tiling: Controls how fine/dense the weave pattern repeats on the stocking.
+   - Flip Normal Y (OpenGL): Enable this if a normal map downloaded from OpenGL-based libraries (e.g., Blender / PolyHaven) appears inverted under lighting.
+   - To see the cleanest pattern from an external normal map, keep "Micro-Weave Strength" at 0 so the two patterns do not overlap.
+
+4. Built-in Fabric Normals
+   - The 3 built-in fabric normal maps (Fine Nylon Knit, Silk Twill, Diamond Fishnet) are embedded directly inside StockingOil.dll, so they always work even if this folder is empty.

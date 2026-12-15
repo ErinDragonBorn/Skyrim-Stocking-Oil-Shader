@@ -12,9 +12,13 @@
 #include <Windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <wincodec.h>
 #include "oil_ps_dxbc.h"
+#include "builtin_normals.h"
 #include <cstring>
 #include <atomic>
+#include <unordered_map>
+#include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -53,6 +57,8 @@ namespace Hooks
     static ID3D11DepthStencilState*  g_dssLessEqual    = nullptr;
     static ID3D11DepthStencilState*  g_dssGreaterEqual = nullptr;
     static ID3D11DepthStencilState*  g_dssAlways       = nullptr;
+    static ID3D11SamplerState*       g_wrapSampler     = nullptr;
+    static std::unordered_map<std::string, ID3D11ShaderResourceView*> g_extNormalCache;
     static HWND                      g_hwnd            = nullptr;
     static WNDPROC                   g_origWndProc     = nullptr;
     static bool                      g_isUnicodeWnd    = false;
@@ -423,6 +429,132 @@ namespace Hooks
         return ok;
     }
 
+    static ID3D11ShaderResourceView* GetOrLoadExtNormalSRV(const std::string& fileName)
+    {
+        if (fileName.empty() || !g_device || !g_context) return nullptr;
+        auto it = g_extNormalCache.find(fileName);
+        if (it != g_extNormalCache.end()) {
+            return it->second;
+        }
+        // Cache nullptr first so missing/corrupt files are never retried every frame
+        g_extNormalCache[fileName] = nullptr;
+
+        // Convert texDir (ANSI from GetModuleFileNameA) and fileName (UTF-8 from u8string) separately
+        auto toWide = [](const std::string& s, UINT cp) -> std::wstring {
+            if (s.empty()) return {};
+            int len = MultiByteToWideChar(cp, 0, s.c_str(), -1, nullptr, 0);
+            if (len <= 1) return {};
+            std::wstring ws(static_cast<size_t>(len - 1), L'\0');
+            MultiByteToWideChar(cp, 0, s.c_str(), -1, ws.data(), len);
+            return ws;
+        };
+        std::wstring wpath = toWide(ConfigStore::Get().GetTexDir(), CP_ACP) + L"\\" + toWide(fileName, CP_UTF8);
+        bool diskFileExists = (!wpath.empty() && GetFileAttributesW(wpath.c_str()) != INVALID_FILE_ATTRIBUTES);
+
+        const uint8_t* builtinData = nullptr;
+        size_t         builtinSize = 0;
+        if (!diskFileExists) {
+            std::string low = ConfigStore::ToLowerAscii(fileName);
+            if (low == "nylon_fine_knit.png") {
+                builtinData = g_BuiltinNormal_NylonKnit;
+                builtinSize = sizeof(g_BuiltinNormal_NylonKnit);
+            } else if (low == "silk_twill.png") {
+                builtinData = g_BuiltinNormal_SilkTwill;
+                builtinSize = sizeof(g_BuiltinNormal_SilkTwill);
+            } else if (low == "mesh_fishnet.png") {
+                builtinData = g_BuiltinNormal_MeshFishnet;
+                builtinSize = sizeof(g_BuiltinNormal_MeshFishnet);
+            }
+        }
+        if (!diskFileExists && !builtinData) {
+            ConfigStore::Get().Log("[ExtNormal] WARN: Texture file not found: '%s'", fileName.c_str());
+            return nullptr;
+        }
+
+        HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        bool didCoInit = SUCCEEDED(hrCo);
+
+        IWICImagingFactory* factory = nullptr;
+        IWICStream* stream = nullptr;
+        IWICBitmapDecoder* decoder = nullptr;
+        IWICBitmapFrameDecode* frame = nullptr;
+        IWICFormatConverter* conv = nullptr;
+        ID3D11Texture2D* tex = nullptr;
+        ID3D11ShaderResourceView* srv = nullptr;
+
+        HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        if (SUCCEEDED(hr) && factory) {
+            if (diskFileExists) {
+                hr = factory->CreateDecoderFromFilename(wpath.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+            } else {
+                hr = factory->CreateStream(&stream);
+                if (SUCCEEDED(hr) && stream) {
+                    hr = stream->InitializeFromMemory(const_cast<BYTE*>(builtinData), static_cast<DWORD>(builtinSize));
+                }
+                if (SUCCEEDED(hr) && stream) {
+                    hr = factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &decoder);
+                }
+            }
+        }
+        if (SUCCEEDED(hr) && decoder) {
+            hr = decoder->GetFrame(0, &frame);
+        }
+        if (SUCCEEDED(hr) && frame) {
+            hr = factory->CreateFormatConverter(&conv);
+        }
+        if (SUCCEEDED(hr) && conv) {
+            hr = conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
+        }
+        UINT width = 0, height = 0;
+        if (SUCCEEDED(hr) && conv) {
+            hr = conv->GetSize(&width, &height);
+        }
+        if (SUCCEEDED(hr) && width > 0 && height > 0 && width <= 4096 && height <= 4096) {
+            std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
+            hr = conv->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data());
+            if (SUCCEEDED(hr)) {
+                D3D11_TEXTURE2D_DESC td{};
+                td.Width              = width;
+                td.Height             = height;
+                td.MipLevels          = 0; // full mip chain for zero shimmering
+                td.ArraySize          = 1;
+                td.Format             = DXGI_FORMAT_R8G8B8A8_UNORM;
+                td.SampleDesc.Count   = 1;
+                td.Usage              = D3D11_USAGE_DEFAULT;
+                td.BindFlags          = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+                td.MiscFlags          = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+                hr = g_device->CreateTexture2D(&td, nullptr, &tex);
+                if (SUCCEEDED(hr) && tex) {
+                    g_context->UpdateSubresource(tex, 0, nullptr, pixels.data(), width * 4, 0);
+                    D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+                    sd.Format                    = td.Format;
+                    sd.ViewDimension             = D3D11_SRV_DIMENSION_TEXTURE2D;
+                    sd.Texture2D.MostDetailedMip = 0;
+                    sd.Texture2D.MipLevels       = static_cast<UINT>(-1);
+                    hr = g_device->CreateShaderResourceView(tex, &sd, &srv);
+                    if (SUCCEEDED(hr) && srv) {
+                        g_context->GenerateMips(srv);
+                        g_extNormalCache[fileName] = srv;
+                        ConfigStore::Get().Log("[ExtNormal] Loaded fabric normal '%s' (%ux%u, %s).",
+                            fileName.c_str(), width, height, diskFileExists ? "disk" : "built-in");
+                    }
+                }
+            }
+        }
+        if (!srv) {
+            ConfigStore::Get().Log("[ExtNormal] WARN: Failed to load '%s' (hr=0x%08X).", fileName.c_str(), static_cast<unsigned>(hr));
+        }
+
+        if (tex)     tex->Release();
+        if (conv)    conv->Release();
+        if (frame)   frame->Release();
+        if (decoder) decoder->Release();
+        if (stream)  stream->Release();
+        if (factory) factory->Release();
+        if (didCoInit) CoUninitialize();
+        return srv;
+    }
+
     static void __stdcall hkDrawIndexed(ID3D11DeviceContext* ctx, UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation)
     {
         oDrawIndexed(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
@@ -496,9 +628,15 @@ namespace Hooks
             }
         }
 
-        float timeSec = static_cast<float>(GetTickCount64() - g_startTick) * 0.001f;
+        ID3D11ShaderResourceView* extSRV = nullptr;
+        if (d.matched && !d.preset.extNormalFile.empty() && d.preset.extNormalStrength > 0.001f) {
+            extSRV = GetOrLoadExtNormalSRV(d.preset.extNormalFile);
+        }
+
+        float timeSec = d.highlighted ? (static_cast<float>(GetTickCount64() - g_startTick) * 0.001f) : 0.0f;
         OilCBuffer cb = PackOilCBuffer(d.preset, d.matched, d.highlighted ? 1.0f : 0.0f, timeSec);
         cb.reserved[0] = d.isModelSpaceNormal ? 1.0f : 0.0f;
+        cb.extNormal[3] = (extSRV != nullptr) ? 1.0f : 0.0f;
 
         if (!g_hasUploadedCB || std::memcmp(&cb, &g_lastUploadedCB, sizeof(OilCBuffer)) != 0) {
             D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -507,6 +645,17 @@ namespace Hooks
                 ctx->Unmap(g_cbActive, 0);
                 g_lastUploadedCB = cb;
                 g_hasUploadedCB  = true;
+            }
+        }
+
+        ID3D11ShaderResourceView* prevSRV15  = nullptr;
+        ID3D11SamplerState*       prevSamp15 = nullptr;
+        if (extSRV) {
+            ctx->PSGetShaderResources(15, 1, &prevSRV15);
+            ctx->PSGetSamplers(15, 1, &prevSamp15);
+            ctx->PSSetShaderResources(15, 1, &extSRV);
+            if (g_wrapSampler) {
+                ctx->PSSetSamplers(15, 1, &g_wrapSampler);
             }
         }
 
@@ -527,6 +676,12 @@ namespace Hooks
         }
 
         // Restore all D3D11 state cleanly
+        if (extSRV) {
+            ctx->PSSetShaderResources(15, 1, &prevSRV15);
+            ctx->PSSetSamplers(15, 1, &prevSamp15);
+            if (prevSRV15)  prevSRV15->Release();
+            if (prevSamp15) prevSamp15->Release();
+        }
         ctx->PSSetShader(prevPS, nullptr, 0);
         ctx->PSSetConstantBuffers(13, 1, &prevCB13);
         ctx->OMSetBlendState(prevBlend, prevBlendFactor, prevSampleMask);
@@ -546,6 +701,11 @@ namespace Hooks
         if (g_dssLessEqual)    { g_dssLessEqual->Release();    g_dssLessEqual    = nullptr; }
         if (g_dssGreaterEqual) { g_dssGreaterEqual->Release(); g_dssGreaterEqual = nullptr; }
         if (g_dssAlways)       { g_dssAlways->Release();       g_dssAlways       = nullptr; }
+        if (g_wrapSampler)     { g_wrapSampler->Release();     g_wrapSampler     = nullptr; }
+        for (auto& kv : g_extNormalCache) {
+            if (kv.second) kv.second->Release();
+        }
+        g_extNormalCache.clear();
 
         HRESULT hr = g_device->CreatePixelShader(
             g_StockingOilOverlayPS_DXBC, sizeof(g_StockingOilOverlayPS_DXBC), nullptr, &g_overlayPS);
@@ -582,6 +742,17 @@ namespace Hooks
         makeDSS(TRUE,  D3D11_COMPARISON_LESS_EQUAL,    &g_dssLessEqual);
         makeDSS(TRUE,  D3D11_COMPARISON_GREATER_EQUAL, &g_dssGreaterEqual);
         makeDSS(FALSE, D3D11_COMPARISON_ALWAYS,        &g_dssAlways);
+
+        D3D11_SAMPLER_DESC sd{};
+        sd.Filter         = D3D11_FILTER_ANISOTROPIC;
+        sd.AddressU       = D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.AddressV       = D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.AddressW       = D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.MaxAnisotropy  = 8;
+        sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        sd.MinLOD         = 0.0f;
+        sd.MaxLOD         = D3D11_FLOAT32_MAX;
+        g_device->CreateSamplerState(&sd, &g_wrapSampler);
     }
 
     static void HookContextDrawIndexed(ID3D11DeviceContext* ctx)

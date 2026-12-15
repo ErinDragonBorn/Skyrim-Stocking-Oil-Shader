@@ -1,0 +1,27 @@
+================================================================
+StockingOil - 如何制作与添加自定义语言包
+================================================================
+
+1. 快速制作新语言包（例如日语 / 韩语 / 繁体中文 / 俄语）
+   ① 在本文件夹（SKSE\Plugins\StockingOil Language\）里复制一份 en.json（或 zh_CN.json）。
+   ② 把复制出来的文件重命名，例如：
+      - 日语：ja_JP.json
+      - 韩语：ko_KR.json
+      - 繁体中文：zh_TW.json
+      - 俄语：ru_RU.json
+   ③ 用记事本或 VSCode（务必保存为 UTF-8 编码！）打开该 JSON 文件：
+      - 修改第一行 "_language_name" 为语言菜单里显示的名字（例如 "日本語"、"繁體中文"）。
+      - 逐行翻译右侧双引号里的文字，左侧的键名（如 "bar.master_enable"）不要改。
+      - 注意保留 %s 和 %zu 等占位符不要删掉。
+
+2. 如何在游戏内切换
+   - 保存后启动游戏，在 StockingOil 界面顶部点击「语言」按钮（或在 F1 的 SKSE Menu Framework 设置页），插件会自动识别本文件夹里的所有 .json 语言包，直接点选即可实时切换！
+   - 也可以在 SKSE\Plugins\StockingOil.ini 里把 Language= 改成你的语言文件名（不含 .json，例如 Language=zh_TW）。
+
+3. 关于字体显示（如果新语言显示为 ???）
+   - 如果游戏里出现 ???，请打开 MO2 中 SKSE Menu Framework 的 SKSE\Plugins\SKSEMenuFramework.ini，在 [Fonts] 下启用对应语言开关（如 EnableChinese = true、EnableJapanese = true、EnableKorean = true、EnableCyrillic = true）。
+
+4. 内置兜底说明
+   - 中文（zh_CN）与英文（en）语言包已直接内嵌在 StockingOil.dll 中作为兜底：
+     * 如果本文件夹里有同名 .json 文件，插件会优先读取磁盘上的文件（方便你微调文案）；
+     * 即使本文件夹被清空或某条新版本词条漏翻，插件也会自动用内置词条无缝补全。

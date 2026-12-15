@@ -681,6 +681,47 @@ namespace SMFBridge
                         SMFSlider(T("s.spec_aa", "高光防闪烁强度", "Specular AA Strength"), &activePreset->specularAA, 0.0f, 2.0f, defVal.specularAA, "%.2f",
                             T("st.spec_aa", "抑制远距离或细密网格上的高光噪点闪烁，一般保持默认 1.5 即可", "Reduces specular shimmering/aliasing on fine meshes at a distance (default ~1.5 works well)"));
                     }
+                    if (s_api.CollapsingHeader(T("sec.weave", "织物微编织与外置法线", "Fabric Micro-Weave & External Normal"), 32)) {
+                        SMFSlider(T("s.weave_str", "微编织质感强度", "Micro-Weave Strength"), &activePreset->weaveStrength, 0.0f, 1.0f, defVal.weaveStrength, "%.2f",
+                            T("st.weave_str", "程序化生成尼龙微编织凹凸质感（适合平滑丝袜/纹身丝袜；已有针织法线的丝袜或漆皮请保持 0）", "Procedural nylon knit micro-normals for smooth/tattoo stockings (keep 0 for latex or already-knitted textures)"));
+                        SMFSlider(T("s.weave_scale", "微编织密度", "Micro-Weave Density"), &activePreset->weaveScale, 20.0f, 400.0f, defVal.weaveScale, "%.0f",
+                            T("st.weave_scale", "控制程序化微编织网格的细密程度：数值越大纹理越细腻（拉远会自动抗锯齿淡出）", "Controls fineness of procedural knit weave: higher = finer pores (auto-antialiased at distance)"));
+
+                        s_api.Separator();
+
+                        const char* noneLabel = T("s.ext_norm_none", "无 (关闭)", "None (Off)");
+                        std::string curTexPreview = store.LocalizeTextureName(activePreset->extNormalFile);
+                        if (s_api.SetNextItemWidth && s_api.GetContentRegionAvail) {
+                            ImVec2 avail{300.0f, 0.0f};
+                            s_api.GetContentRegionAvail(&avail);
+                            s_api.SetNextItemWidth(std::max(110.0f, avail.x - 235.0f));
+                        }
+                        if (s_api.BeginCombo(T("s.ext_norm_file", "外置织物法线", "External Fabric Normal"), curTexPreview.c_str(), 0)) {
+                            if (s_api.Selectable(noneLabel, activePreset->extNormalFile.empty(), 0, ImVec2{0, 0})) {
+                                activePreset->extNormalFile.clear();
+                            }
+                            for (const auto& fn : store.availableTextures) {
+                                bool sel = (activePreset->extNormalFile == fn);
+                                std::string dispTex = store.LocalizeTextureName(fn);
+                                if (s_api.Selectable(dispTex.c_str(), sel, 0, ImVec2{0, 0})) {
+                                    activePreset->extNormalFile = fn;
+                                }
+                            }
+                            s_api.EndCombo();
+                        }
+                        ShowTooltip(T("st.ext_norm_file", "从 SKSE\\Plugins\\StockingOil Textures\\ 读取任意 PNG/JPG 法线图叠加到丝袜上", "Load any PNG/JPG fabric normal map from SKSE\\Plugins\\StockingOil Textures\\"));
+                        s_api.SameLine(0.0f, 6.0f);
+                        if (s_api.SmallButton(T("s.ext_norm_refresh", "刷新", "Refresh"))) {
+                            store.ScanTexturesUnlocked();
+                        }
+
+                        SMFSlider(T("s.ext_norm_str", "外置法线强度", "External Normal Strength"), &activePreset->extNormalStrength, 0.0f, 1.0f, defVal.extNormalStrength, "%.2f",
+                            T("st.ext_norm_str", "控制外置织物法线贴图的凹凸明显程度（选择法线图后生效）", "Controls bump intensity of the selected external fabric normal map"));
+                        SMFSlider(T("s.ext_norm_tile", "外置法线密度", "External Normal Tiling"), &activePreset->extNormalTiling, 1.0f, 64.0f, defVal.extNormalTiling, "%.1f",
+                            T("st.ext_norm_tile", "外置织物法线的平铺重复次数：数值越大网格/花纹越细密", "UV tiling repeat count of the external fabric normal map: higher = finer pattern"));
+                        s_api.Checkbox(T("s.ext_norm_flipy", "翻转法线 Y 轴 (OpenGL)", "Flip Normal Y (OpenGL)"), &activePreset->extNormalFlipY);
+                        ShowTooltip(T("st.ext_norm_flipy", "若网上下载的法线图为 OpenGL 格式、凹凸方向相反，勾选此项即可翻转", "Flip green channel for OpenGL-format normal maps if lighting looks inverted"));
+                    }
                 }
             }
             s_api.EndChild();

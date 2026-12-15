@@ -22,6 +22,7 @@ public:
 
     std::string GetConfigDir() const { return m_configDir; }
     std::string GetLangDir() const { return m_langDir; }
+    std::string GetTexDir() const { return m_texDir; }
     std::string GetLogPath() const { return m_logPath; }
 
     void Log(const char* fmt, ...);
@@ -39,12 +40,15 @@ public:
 
     std::vector<LangInfo>                        availableLanguages;
     std::unordered_map<std::string, std::string> langStrings;
+    std::vector<std::string>                     availableTextures;
 
     // Call while holding Mutex() (or during single-threaded startup)
     void ScanLanguagesUnlocked();
+    void ScanTexturesUnlocked();
     void SetLanguageUnlocked(const std::string& code);
     const char* T(const char* key, const char* zhFallback, const char* enFallback) const;
     const char* LocalizePresetName(const std::string& rawName) const;
+    std::string LocalizeTextureName(const std::string& fileName) const;
     static int  GetBuiltinPresetIndex(const std::string& rawName);
     static bool IsBuiltinPreset(const std::string& rawName) { return GetBuiltinPresetIndex(rawName) >= 0; }
     bool        ResetBuiltinPresetUnlocked(const std::string& rawName);
@@ -83,6 +87,7 @@ private:
     std::mutex  m_mutex;
     std::string m_configDir;
     std::string m_langDir;
+    std::string m_texDir;
     std::string m_configPath;
     std::string m_iniPath;
     std::string m_logPath;

@@ -1,0 +1,28 @@
+================================================================
+StockingOil - How to Create & Add a Custom Language Pack
+================================================================
+
+1. Creating a New Language Pack (e.g., Japanese / Korean / Russian / German)
+   1) Copy en.json (or zh_CN.json) in this folder:
+      SKSE\Plugins\StockingOil Language\
+   2) Rename the copy, for example:
+      - Japanese: ja_JP.json
+      - Korean:   ko_KR.json
+      - Russian:  ru_RU.json
+      - German:   de_DE.json
+   3) Open it with Notepad / VSCode (save as UTF-8!):
+      - Change "_language_name" to the display name you want in the Language dropdown (e.g. "Deutsch", "日本語").
+      - Translate only the values on the right side; do NOT modify the keys on the left (e.g. "bar.master_enable").
+      - Keep format placeholders such as %s and %zu intact.
+
+2. Switching Languages In-Game
+   - Launch the game and click the "Language" button in the StockingOil floating panel (or in the F1 SKSE Menu Framework settings page). All *.json files in this folder are auto-detected and switch live!
+   - You can also set Language=<filename without .json> directly in SKSE\Plugins\StockingOil.ini.
+
+3. Font Tip (If Non-Latin Characters Show as ???)
+   - Open SKSE\Plugins\SKSEMenuFramework.ini (from SKSE Menu Framework) and enable the corresponding font flag under [Fonts] (e.g. EnableChinese = true, EnableJapanese = true, EnableKorean = true, EnableCyrillic = true).
+
+4. Embedded Fallback Priority
+   - Both English (en) and Simplified Chinese (zh_CN) are embedded inside StockingOil.dll as a fallback:
+     * Disk .json files in this folder ALWAYS take priority when present (so you can customize any text freely).
+     * If a file is deleted or a custom pack is missing newly added keys, the embedded fallback fills them in automatically.

@@ -3,7 +3,7 @@
   "smf.section": "丝袜油光着色器",
   "smf.page_settings": "设置与快捷键",
   "smf.page_tuning": "丝袜部件与调参",
-  "win.title": "丝袜油光着色器 (StockingOil SKSE 1.1.3)",
+  "win.title": "丝袜油光着色器 (StockingOil SKSE 1.1.4)",
 
   "bar.master_enable": "总开关",
   "bar.player_only": "仅对玩家生效",
@@ -43,6 +43,7 @@
   "sec.specular": "油光亮带与高光反射",
   "sec.opacity": "透肉质感与暗边增厚",
   "sec.detail": "底色、法线与防闪烁",
+  "sec.weave": "织物微编织与外置法线",
 
   "s.fine_gain": "纵向亮带强度",
   "s.broad_gain": "宽亮面强度",
@@ -67,6 +68,14 @@
   "s.base_gain": "贴图颜色亮度",
   "s.norm_str": "法线贴图强度",
   "s.spec_aa": "高光防闪烁强度",
+  "s.weave_str": "微编织质感强度",
+  "s.weave_scale": "微编织密度",
+  "s.ext_norm_file": "外置织物法线",
+  "s.ext_norm_none": "无 (关闭)",
+  "s.ext_norm_refresh": "刷新",
+  "s.ext_norm_str": "外置法线强度",
+  "s.ext_norm_tile": "外置法线密度",
+  "s.ext_norm_flipy": "翻转法线 Y 轴 (OpenGL)",
 
   "set.header": "丝袜油光着色器 - 基础设置、语言与快捷键",
   "set.enable": "总开关",
@@ -105,6 +114,10 @@
   "preset.silk_satin": "丝绸/缎面服装柔光",
   "preset.latex_leather": "漆皮/胶衣高光",
 
+  "tex.nylon_fine_knit": "细腻尼龙针织 (内置)",
+  "tex.silk_twill": "丝绸斜纹 (内置)",
+  "tex.mesh_fishnet": "菱形渔网 (内置)",
+
   "st.fine_gain": "细长油光亮带的亮度。越高越有强油光/拉丝感",
   "st.broad_gain": "大面积柔和反光的强度。想要锐利细线条可调低至0~0.08",
   "st.spec_gain": "所有高光的总倍率（同时影响太阳光、火把点光源与环境油光）",
@@ -124,5 +137,11 @@
   "st.black_dye": "给丝袜染色的浓淡程度。默认染纯黑可加深黑丝/纹身丝袜黑度，搭配下方取色器可染任意颜色",
   "st.dye_color": "左键点击色块弹出色轮自由染色；右键点击一键重置回纯黑",
   "st.norm_str": "服装法线凹凸对油光的影响：调低更光滑顺直，调高更凸显布料褶皱与蕾丝纹理",
-  "st.spec_aa": "抑制远距离或细密网格上的高光噪点闪烁，一般保持默认 1.5 即可"
+  "st.spec_aa": "抑制远距离或细密网格上的高光噪点闪烁，一般保持默认 1.5 即可",
+  "st.weave_str": "程序化生成尼龙微编织凹凸质感（适合平滑丝袜/纹身丝袜；已有针织法线的丝袜或漆皮请保持 0）",
+  "st.weave_scale": "控制程序化微编织网格的细密程度：数值越大纹理越细腻（拉远会自动抗锯齿淡出）",
+  "st.ext_norm_file": "从 SKSE\\Plugins\\StockingOil Textures\\ 读取任意 PNG/JPG 法线图叠加到丝袜上",
+  "st.ext_norm_str": "控制外置织物法线贴图的凹凸明显程度（选择法线图后生效）",
+  "st.ext_norm_tile": "外置织物法线的平铺重复次数：数值越大网格/花纹越细密",
+  "st.ext_norm_flipy": "若网上下载的法线图为 OpenGL 格式、凹凸方向相反，勾选此项即可翻转"
 }

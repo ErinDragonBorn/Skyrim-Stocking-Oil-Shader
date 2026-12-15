@@ -3,7 +3,7 @@
   "smf.section": "StockingOil Shader",
   "smf.page_settings": "Settings & Hotkey",
   "smf.page_tuning": "Garments & Tuning",
-  "win.title": "StockingOil Shader (SKSE 1.1.3)",
+  "win.title": "StockingOil Shader (SKSE 1.1.4)",
 
   "bar.master_enable": "Master Enable",
   "bar.player_only": "Player Only",
@@ -43,6 +43,7 @@
   "sec.specular": "Oil Sheen & Anisotropic Specular",
   "sec.opacity": "Sheerness & Dark-Edge Opacity",
   "sec.detail": "Albedo, Normal & Specular AA",
+  "sec.weave": "Fabric Micro-Weave & External Normal",
 
   "s.fine_gain": "Fine Reflection Gain",
   "s.broad_gain": "Broad Reflection Gain",
@@ -67,6 +68,14 @@
   "s.base_gain": "Base Albedo Gain",
   "s.norm_str": "Normal Map Strength",
   "s.spec_aa": "Specular AA Strength",
+  "s.weave_str": "Micro-Weave Strength",
+  "s.weave_scale": "Micro-Weave Density",
+  "s.ext_norm_file": "External Fabric Normal",
+  "s.ext_norm_none": "None (Off)",
+  "s.ext_norm_refresh": "Refresh",
+  "s.ext_norm_str": "External Normal Strength",
+  "s.ext_norm_tile": "External Normal Tiling",
+  "s.ext_norm_flipy": "Flip Normal Y (OpenGL)",
 
   "set.header": "StockingOil Shader - Settings, Language & Hotkey",
   "set.enable": "Master Enable",
@@ -105,6 +114,10 @@
   "preset.silk_satin": "Silk / Satin Garment",
   "preset.latex_leather": "Latex / Gloss Leather",
 
+  "tex.nylon_fine_knit": "Fine Nylon Knit (Built-in)",
+  "tex.silk_twill": "Silk Twill (Built-in)",
+  "tex.mesh_fishnet": "Diamond Fishnet (Built-in)",
+
   "st.fine_gain": "Brightness of the sharp anisotropic oil sheen band. Higher = stronger glossy streaks",
   "st.broad_gain": "Broad soft reflection strength. Keep low (0~0.08) for sharp, crisp highlight lines",
   "st.spec_gain": "Master multiplier for all oil specular highlights (sun, point lights, and ambient sheen)",
@@ -124,5 +137,11 @@
   "st.black_dye": "Strength of base dyeing. Deepens black/tattoo stockings when black, or dyes any color with the picker below",
   "st.dye_color": "Left-click swatch to open Hue Wheel color picker; Right-click to reset to pure black",
   "st.norm_str": "How strongly garment normal maps affect highlights: lower = smoother oil bands; higher = sharper folds/lace",
-  "st.spec_aa": "Reduces specular shimmering/aliasing on fine meshes at a distance (default ~1.5 works well)"
+  "st.spec_aa": "Reduces specular shimmering/aliasing on fine meshes at a distance (default ~1.5 works well)",
+  "st.weave_str": "Procedural nylon knit micro-normals for smooth/tattoo stockings (keep 0 for latex or already-knitted textures)",
+  "st.weave_scale": "Controls fineness of procedural knit weave: higher = finer pores (auto-antialiased at distance)",
+  "st.ext_norm_file": "Load any PNG/JPG fabric normal map from SKSE\\Plugins\\StockingOil Textures\\",
+  "st.ext_norm_str": "Controls bump intensity of the selected external fabric normal map",
+  "st.ext_norm_tile": "UV tiling repeat count of the external fabric normal map: higher = finer pattern",
+  "st.ext_norm_flipy": "Flip green channel for OpenGL-format normal maps if lighting looks inverted"
 }

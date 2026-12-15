@@ -2,7 +2,7 @@ import os
 import zipfile
 
 ROOT = r"F:\gemini work\skyrim\StockingOilStandalone"
-ZIP_PATH = r"F:\gemini work\skyrim\MO2_Release\StockingOil_V1.1.3.zip"
+ZIP_PATH = r"F:\gemini work\skyrim\MO2_Release\StockingOil_V1.1.4.zip"
 
 CLEAN_INI = (
     "[General]\n"
@@ -21,8 +21,13 @@ with zipfile.ZipFile(ZIP_PATH, "w", zipfile.ZIP_DEFLATED) as zf:
     zf.writestr(r"SKSE\Plugins\StockingOil.ini", CLEAN_INI.encode("utf-8"))
     lang_dir = os.path.join(ROOT, "languages")
     for fn in sorted(os.listdir(lang_dir)):
-        if fn.lower().endswith(".json"):
+        if fn.lower().endswith((".json", ".txt")):
             zf.write(os.path.join(lang_dir, fn), os.path.join(r"SKSE\Plugins\StockingOil Language", fn))
+    tex_dir = os.path.join(ROOT, "textures")
+    if os.path.isdir(tex_dir):
+        for fn in sorted(os.listdir(tex_dir)):
+            if fn.lower().endswith(".txt"):
+                zf.write(os.path.join(tex_dir, fn), os.path.join(r"SKSE\Plugins\StockingOil Textures", fn))
 
 with zipfile.ZipFile(ZIP_PATH, "r") as zf:
     print("Clean zip contents:", zf.namelist())

@@ -1,4 +1,5 @@
 #include "config_store.h"
+#include "builtin_languages.h"
 #include "../external/json/json.hpp"
 
 #include <Windows.h>
@@ -166,11 +167,14 @@ void ConfigStore::InitPaths()
     std::filesystem::path dllPath(modulePath);
     std::filesystem::path dir = dllPath.parent_path() / "StockingOil";
     std::filesystem::path langDir = dllPath.parent_path() / "StockingOil Language";
+    std::filesystem::path texDir  = dllPath.parent_path() / "StockingOil Textures";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
+    std::filesystem::create_directories(texDir, ec);
 
     m_configDir  = dir.string();
     m_langDir    = langDir.string();
+    m_texDir     = texDir.string();
     m_configPath = (dir / "config.json").string();
     m_iniPath    = (dllPath.parent_path() / "StockingOil.ini").string();
     m_logPath    = (dir / "StockingOil.log").string();
@@ -398,6 +402,12 @@ static json PresetToJson(const OilPreset& p)
         {"alphaReflectionPower", p.alphaReflectionPower},
         {"alphaReflectionInfl", p.alphaReflectionInfl},
         {"suppressEmission", p.suppressEmission},
+        {"weaveStrength", p.weaveStrength},
+        {"weaveScale", p.weaveScale},
+        {"extNormalFile", p.extNormalFile},
+        {"extNormalStrength", p.extNormalStrength},
+        {"extNormalTiling", p.extNormalTiling},
+        {"extNormalFlipY", p.extNormalFlipY},
     };
 }
 
@@ -434,6 +444,12 @@ static OilPreset PresetFromJson(const json& j)
     p.alphaReflectionPower = j.value("alphaReflectionPower", p.alphaReflectionPower);
     p.alphaReflectionInfl  = j.value("alphaReflectionInfl", p.alphaReflectionInfl);
     p.suppressEmission     = j.value("suppressEmission", p.suppressEmission);
+    p.weaveStrength        = j.value("weaveStrength", p.weaveStrength);
+    p.weaveScale           = j.value("weaveScale", p.weaveScale);
+    p.extNormalFile        = j.value("extNormalFile", p.extNormalFile);
+    p.extNormalStrength    = j.value("extNormalStrength", p.extNormalStrength);
+    p.extNormalTiling      = j.value("extNormalTiling", p.extNormalTiling);
+    p.extNormalFlipY       = j.value("extNormalFlipY", p.extNormalFlipY);
     return p;
 }
 
@@ -611,15 +627,95 @@ void ConfigStore::ScanLanguagesUnlocked()
     });
 }
 
+void ConfigStore::ScanTexturesUnlocked()
+{
+    availableTextures.clear();
+    // Always include the 3 indestructible built-in fabric normal maps embedded in StockingOil.dll
+    static const char* kBuiltinTex[] = {
+        "nylon_fine_knit.png",
+        "silk_twill.png",
+        "mesh_fishnet.png",
+    };
+    for (const char* b : kBuiltinTex) {
+        availableTextures.emplace_back(b);
+    }
+
+    if (m_texDir.empty()) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(m_texDir, ec)) return;
+    std::vector<std::string> customTex;
+    for (const auto& entry : std::filesystem::directory_iterator(m_texDir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string ext = ToLowerAscii(entry.path().extension().string());
+        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tif" || ext == ".tiff") {
+            std::string u8name = entry.path().filename().u8string();
+            std::string low = ToLowerAscii(u8name);
+            bool isDup = false;
+            for (const char* b : kBuiltinTex) {
+                if (low == b) { isDup = true; break; }
+            }
+            if (!isDup) {
+                customTex.push_back(std::move(u8name));
+            }
+        }
+    }
+    std::sort(customTex.begin(), customTex.end());
+    for (auto& s : customTex) {
+        availableTextures.push_back(std::move(s));
+    }
+}
+
+std::string ConfigStore::LocalizeTextureName(const std::string& fileName) const
+{
+    if (fileName.empty()) {
+        return T("s.ext_norm_none", "无 (关闭)", "None (Off)");
+    }
+    std::string low = ToLowerAscii(fileName);
+    if (low == "nylon_fine_knit.png") {
+        return T("tex.nylon_fine_knit", "细腻尼龙针织 (内置)", "Fine Nylon Knit (Built-in)");
+    }
+    if (low == "silk_twill.png") {
+        return T("tex.silk_twill", "丝绸斜纹 (内置)", "Silk Twill (Built-in)");
+    }
+    if (low == "mesh_fishnet.png") {
+        return T("tex.mesh_fishnet", "菱形渔网 (内置)", "Diamond Fishnet (Built-in)");
+    }
+    // Custom user texture: strip extension for clean display
+    size_t dot = fileName.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) {
+        return fileName.substr(0, dot);
+    }
+    return fileName;
+}
+
 void ConfigStore::LoadLanguageUnlocked(const std::string& code)
 {
     language = code.empty() ? "zh_CN" : code;
     langStrings.clear();
 
+    // 1. Load embedded built-in JSON first as an indestructible fallback (zh_CN for Chinese, en for all others)
+    std::string langL = ToLowerAscii(language);
+    bool useZhBuiltin = (langL == "zh_cn" || langL == "zh" || langL == "cn" || langL == "chinese");
+    const char* builtinJsonStr = useZhBuiltin ? g_BuiltinLang_zhCN : g_BuiltinLang_en;
+    try {
+        json jb = json::parse(builtinJsonStr);
+        if (jb.is_object()) {
+            for (auto it = jb.begin(); it != jb.end(); ++it) {
+                if (it.key() == "_language_name") continue;
+                if (it.value().is_string()) {
+                    langStrings[it.key()] = it.value().get<std::string>();
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        Log("WARN parsing built-in language fallback: %s", e.what());
+    }
+
+    // 2. Overlay external disk JSON pack if present (disk always takes priority so custom edits/translations work!)
     if (m_langDir.empty()) return;
     std::error_code ec;
     if (!std::filesystem::exists(m_langDir, ec)) {
-        Log("Language folder not found (%s); using built-in strings for '%s'.", m_langDir.c_str(), language.c_str());
+        Log("Language folder not found (%s); using embedded built-in strings for '%s'.", m_langDir.c_str(), language.c_str());
         return;
     }
 
@@ -638,7 +734,7 @@ void ConfigStore::LoadLanguageUnlocked(const std::string& code)
     }
 
     if (!std::filesystem::exists(target, ec)) {
-        Log("Language pack '%s.json' not found in '%s'; using built-in strings.", language.c_str(), m_langDir.c_str());
+        Log("External language pack '%s.json' not found; using embedded built-in strings (%zu keys).", language.c_str(), langStrings.size());
         return;
     }
 
@@ -647,15 +743,17 @@ void ConfigStore::LoadLanguageUnlocked(const std::string& code)
         if (!ifs.is_open()) return;
         json j;
         ifs >> j;
+        size_t diskCount = 0;
         if (j.is_object()) {
             for (auto it = j.begin(); it != j.end(); ++it) {
                 if (it.key() == "_language_name") continue;
                 if (it.value().is_string()) {
                     langStrings[it.key()] = it.value().get<std::string>();
+                    ++diskCount;
                 }
             }
         }
-        Log("Loaded %zu UI strings from language pack: %s", langStrings.size(), target.string().c_str());
+        Log("Loaded %zu UI strings from language pack: %s (total active keys=%zu)", diskCount, target.string().c_str(), langStrings.size());
     } catch (const std::exception& e) {
         Log("ERROR parsing language pack %s: %s", target.string().c_str(), e.what());
     }
@@ -736,6 +834,7 @@ bool ConfigStore::IsPresetDirtyUnlocked(const OilPreset& p) const
     if (IsBuiltinPreset(p.name)) return false;
     auto it = savedPresetSnapshots.find(p.name);
     if (it == savedPresetSnapshots.end()) return true;
+    if (p.extNormalFile != it->second.extNormalFile) return true;
     OilCBuffer cur  = PackOilCBuffer(p, true, 0.0f, 0.0f);
     OilCBuffer snap = PackOilCBuffer(it->second, true, 0.0f, 0.0f);
     return std::memcmp(&cur, &snap, sizeof(OilCBuffer)) != 0;
@@ -800,6 +899,7 @@ bool ConfigStore::Load()
     // Load INI & language packs first so language is known before creating default presets!
     LoadIniUnlocked();
     ScanLanguagesUnlocked();
+    ScanTexturesUnlocked();
     LoadLanguageUnlocked(language);
 
     // Built-in presets are always initialized fresh from factory defaults (read-only on disk)

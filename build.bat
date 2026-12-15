@@ -45,7 +45,7 @@ cl %CFLAGS% %INC% /c ^
 if errorlevel 1 exit /b 1
 
 echo === Linking StockingOil.dll ===
-link /nologo /DLL /OUT:"%OUT%\StockingOil.dll" "%OUT%\obj\*.obj" d3d11.lib dxgi.lib dinput8.lib dxguid.lib user32.lib gdi32.lib
+link /nologo /DLL /OUT:"%OUT%\StockingOil.dll" "%OUT%\obj\*.obj" d3d11.lib dxgi.lib dinput8.lib dxguid.lib user32.lib gdi32.lib ole32.lib windowscodecs.lib
 if errorlevel 1 exit /b 1
 
 echo === Checking DLL exports ===
