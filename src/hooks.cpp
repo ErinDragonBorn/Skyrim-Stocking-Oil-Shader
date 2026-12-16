@@ -50,6 +50,8 @@ namespace Hooks
 
     static ID3D11Device*             g_device          = nullptr;
     static ID3D11DeviceContext*      g_context         = nullptr;
+    static ID3D11Device*             g_fallbackDevice  = nullptr;
+    static ID3D11DeviceContext*      g_fallbackContext = nullptr;
     static IDXGISwapChain*           g_swapChain       = nullptr;
     static ID3D11RenderTargetView*   g_rtv             = nullptr;
     static ID3D11PixelShader*        g_overlayPS       = nullptr;
@@ -83,6 +85,9 @@ namespace Hooks
 
     static std::atomic<bool>       g_d3dReady{false};
     static std::atomic<bool>       g_fallbackImguiReady{false};
+    static std::atomic<ULONGLONG>  g_lastPresentTick{0};
+    static std::atomic<bool>       g_loggedAltCtxOnce{false};
+    static ULONGLONG               g_lastLateBindTick = 0;
     static ULONGLONG               g_startTick = 0;
     static bool                    g_prevToggleDown = false;
     static bool                    g_prevReloadDown = false;
@@ -559,8 +564,22 @@ namespace Hooks
     {
         oDrawIndexed(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
 
-        if (!g_pendingDraw.active || ctx != g_context || !g_overlayPS || !g_overlayBlend || !g_cbActive) {
+        if (!g_pendingDraw.active || !ctx || !g_overlayPS || !g_overlayBlend || !g_cbActive) {
             return;
+        }
+        if (ctx != g_context) {
+            ID3D11Device* ctxDev = nullptr;
+            ctx->GetDevice(&ctxDev);
+            bool sameDevice = (ctxDev != nullptr && ctxDev == g_device);
+            if (ctxDev) ctxDev->Release();
+            if (!sameDevice) {
+                return;
+            }
+            bool expected = false;
+            if (g_loggedAltCtxOnce.compare_exchange_strong(expected, true)) {
+                ConfigStore::Get().Log("[Standalone] Rendering overlay on wrapped/alternate ID3D11DeviceContext (%p != %p, same Device=%p).",
+                    ctx, g_context, g_device);
+            }
         }
 
         // Skip depth-only / shadow passes
@@ -775,7 +794,7 @@ namespace Hooks
     static void CaptureRealD3D11Device(ID3D11Device* dev, ID3D11DeviceContext* ctx, const char* source, bool forceReplace = false)
     {
         if (!dev) return;
-        if (g_device == dev && g_cbDisabled && g_cbActive && g_overlayPS) return;
+        if (g_device == dev && (!ctx || g_context == ctx) && g_cbDisabled && g_cbActive && g_overlayPS) return;
         if (g_device && !forceReplace) return;
 
         if (g_cbDisabled) { g_cbDisabled->Release(); g_cbDisabled = nullptr; }
@@ -829,8 +848,9 @@ namespace Hooks
     {
         HRESULT hr = oD3D11CreateDevice(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion,
             ppDevice, pFeatureLevel, ppImmediateContext);
-        if (!g_inDummyCreate && SUCCEEDED(hr) && ppDevice && *ppDevice) {
-            CaptureRealD3D11Device(*ppDevice, ppImmediateContext ? *ppImmediateContext : nullptr, "D3D11CreateDevice");
+        if (!g_inDummyCreate && SUCCEEDED(hr) && ppDevice && *ppDevice && !g_fallbackDevice) {
+            g_fallbackDevice  = *ppDevice;
+            g_fallbackContext = ppImmediateContext ? *ppImmediateContext : nullptr;
         }
         return hr;
     }
@@ -847,7 +867,9 @@ namespace Hooks
             bool isTinyProbe = (pSwapChainDesc && pSwapChainDesc->BufferDesc.Width > 0 && pSwapChainDesc->BufferDesc.Width <= 256 &&
                                 pSwapChainDesc->BufferDesc.Height > 0 && pSwapChainDesc->BufferDesc.Height <= 256);
             if (!isTinyProbe) {
-                CaptureRealD3D11Device(*ppDevice, ppImmediateContext ? *ppImmediateContext : nullptr, "D3D11CreateDeviceAndSwapChain", false);
+                // Record latest non-tiny device as DX12-FrameGen fallback (do NOT hook DrawIndexed yet!)
+                g_fallbackDevice  = *ppDevice;
+                g_fallbackContext = ppImmediateContext ? *ppImmediateContext : nullptr;
             }
         }
         return hr;
@@ -950,6 +972,7 @@ namespace Hooks
 
     static HRESULT __stdcall hkPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags)
     {
+        g_lastPresentTick.store(GetTickCount64(), std::memory_order_relaxed);
         if (!g_d3dReady.load()) {
             InitD3DResources(pSwapChain);
         }
@@ -1014,11 +1037,13 @@ namespace Hooks
         g_pendingDraw.firstSRV0 = nullptr;
         oSetupGeometry(a_shader, a_pass, a_flags);
 
-        // Drive per-frame hotkey polling & biped scan even when Present hook is skipped (e.g. under ENB)
+        // Drive per-frame hotkey polling & biped scan whenever Present hook is skipped (ENB)
+        // OR bypassed by a DX12 FrameGen / Streamline SwapChain (e.g. TheosRenderPipeline)
         ULONGLONG now = GetTickCount64();
         if (now - g_lastGeoPollTick >= 16ULL) {
             g_lastGeoPollTick = now;
-            if (!oPresent) {
+            ULONGLONG lastPres = g_lastPresentTick.load(std::memory_order_relaxed);
+            if (!oPresent || lastPres == 0 || (now - lastPres) > 250ULL) {
                 ConfigStore::Get().currentFrame++;
                 RefreshPlayerBipedAndPrune();
                 if (SMFBridge::IsAvailable()) {
@@ -1027,8 +1052,16 @@ namespace Hooks
             }
         }
 
-        if (!g_context || !g_cbDisabled || !g_cbActive) {
-            return;
+        if (!g_context || !g_cbDisabled || !g_cbActive || !g_overlayPS) {
+            if (now - g_lastLateBindTick >= 500ULL) {
+                g_lastLateBindTick = now;
+                if (uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr))) {
+                    SafeBindFromGameRenderer(base);
+                }
+            }
+            if (!g_context || !g_cbDisabled || !g_cbActive || !g_overlayPS) {
+                return;
+            }
         }
 
         RawGeoInfo info{};
@@ -1121,7 +1154,8 @@ namespace Hooks
         // Detect ENB proxy d3d11.dll (lives in Skyrim game dir, not System32).
         // Never hook ENB's packed d3d11.dll exports or ENB's wrapped SwapChain::Present!
         // Instead, we bind cleanly via BSGraphics::Renderer in kMessage_DataLoaded.
-        if (HMODULE hD3D11 = GetModuleHandleA("d3d11.dll")) {
+        HMODULE hD3D11 = GetModuleHandleA("d3d11.dll");
+        if (hD3D11) {
             char modPath[MAX_PATH] = {};
             if (GetModuleFileNameA(hD3D11, modPath, MAX_PATH) > 0) {
                 std::string pLow = ConfigStore::ToLowerAscii(modPath);
@@ -1130,6 +1164,22 @@ namespace Hooks
                     return true;
                 }
             }
+        } else {
+            hD3D11 = LoadLibraryA("d3d11.dll");
+        }
+
+        // On genuine Windows System32 d3d11.dll (non-ENB), hook D3D11CreateDevice / D3D11CreateDeviceAndSwapChain
+        // so DX12 FrameGen / Streamline SwapChains (where SwapChain::GetDevice(ID3D11Device) fails) still capture the real D3D11 device.
+        if (hD3D11) {
+            void* pCreateDev = reinterpret_cast<void*>(GetProcAddress(hD3D11, "D3D11CreateDevice"));
+            void* pCreateDevSC = reinterpret_cast<void*>(GetProcAddress(hD3D11, "D3D11CreateDeviceAndSwapChain"));
+            if (pCreateDev && MH_CreateHook(pCreateDev, reinterpret_cast<void*>(&hkD3D11CreateDevice), reinterpret_cast<void**>(&oD3D11CreateDevice)) == MH_OK) {
+                MH_EnableHook(pCreateDev);
+            }
+            if (pCreateDevSC && MH_CreateHook(pCreateDevSC, reinterpret_cast<void*>(&hkD3D11CreateDeviceAndSwapChain), reinterpret_cast<void**>(&oD3D11CreateDeviceAndSwapChain)) == MH_OK) {
+                MH_EnableHook(pCreateDevSC);
+            }
+            ConfigStore::Get().Log("Hooked genuine Windows d3d11.dll device creation (DX12 FrameGen compatible).");
         }
 
         WNDCLASSEXA wc{};
@@ -1206,6 +1256,9 @@ namespace Hooks
 
         g_playerPtr = reinterpret_cast<void**>(base + Skyrim1597::RVA_PlayerCharacter_Singleton);
         SafeBindFromGameRenderer(base);
+        if (!g_device && g_fallbackDevice) {
+            CaptureRealD3D11Device(g_fallbackDevice, g_fallbackContext, "D3D11CreateDeviceFallback", false);
+        }
 
         void** vtbl = reinterpret_cast<void**>(base + Skyrim1597::RVA_BSLightingShader_Vtbl);
         void** slotSetup   = &vtbl[Skyrim1597::IDX_BSLightingShader_SetupGeometry];

@@ -1,4 +1,6 @@
-# Skyrim-StockingOil (Standalone SKSE Plugin)
+# Skyrim-Stocking-Oil-Shader (Standalone SKSE Plugin)
+
+Repository: https://github.com/ErinDragonBorn/Skyrim-Stocking-Oil-Shader
 
 A standalone, zero-dependency SKSE plugin for **Skyrim SE (1.5.97) & AE (1.6.x)** that renders real-time anisotropic oil-sheen and grazing-angle contour shading on stockings, latex/silk garments, body/face, and SlaveTats / RaceMenu overlays.
 

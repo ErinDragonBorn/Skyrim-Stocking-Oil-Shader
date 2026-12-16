@@ -14,8 +14,7 @@ namespace UIMenu
     static bool s_waitingForKey = false;
     static bool s_skinnedOnly = true;
     static char s_searchBuf[128] = "";
-    static char s_newPresetName[128] = "";
-    static std::string s_selectedPresetName;
+    static int s_selectedRuleIdx = -1;
     static std::string s_statusMessage;
     static float s_statusTimer = 0.0f;
 
@@ -165,8 +164,11 @@ namespace UIMenu
         store.highlightShape.clear();
         store.highlightDiffuse.clear();
 
-        if (s_selectedPresetName.empty() && !store.presets.empty()) {
-            s_selectedPresetName = store.presets[0].name;
+        if (s_selectedRuleIdx >= static_cast<int>(store.rules.size())) {
+            s_selectedRuleIdx = static_cast<int>(store.rules.size()) - 1;
+        }
+        if (s_selectedRuleIdx < 0 && !store.rules.empty()) {
+            s_selectedRuleIdx = 0;
         }
 
         ImGui::SetNextWindowSize(ImVec2(940, 660), ImGuiCond_FirstUseEver);
@@ -191,7 +193,7 @@ namespace UIMenu
         ImGui::SameLine();
         ImGui::Checkbox("临时关闭对比", &store.previewCompareDisable);
         ImGui::SameLine();
-        bool wantSave = ImGui::Button("保存全部配置");
+        bool wantSave = ImGui::Button("保存配置");
 
         ImGui::SameLine();
         bool wantReload = ImGui::Button("重载配置");
@@ -271,16 +273,18 @@ namespace UIMenu
                     if (isEnabled) {
                         if (existing) {
                             existing->enabled = true;
-                            s_selectedPresetName = existing->presetName;
+                            s_selectedRuleIdx = static_cast<int>(existing - store.rules.data());
                         } else {
                             TargetRule r;
                             r.shapeName     = op.shapeName;
                             r.diffuseFilter = op.diffuseFile;
-                            r.presetName    = s_selectedPresetName.empty() && !store.presets.empty()
-                                                  ? store.presets[0].name
-                                                  : s_selectedPresetName;
+                            if (!store.presets.empty()) {
+                                r.params     = store.presets[0];
+                                r.presetName = store.presets[0].name;
+                            }
                             r.enabled       = true;
                             store.rules.push_back(r);
+                            s_selectedRuleIdx = static_cast<int>(store.rules.size()) - 1;
                         }
                         SetStatus("已为部件开启油光: " + op.shapeName);
                     } else if (existing) {
@@ -297,7 +301,7 @@ namespace UIMenu
                 bool sel = (existing != nullptr && existing->enabled);
                 if (ImGui::Selectable(label.c_str(), sel)) {
                     if (existing) {
-                        s_selectedPresetName = existing->presetName;
+                        s_selectedRuleIdx = static_cast<int>(existing - store.rules.data());
                     }
                 }
                 if (ImGui::IsItemHovered()) {
@@ -327,9 +331,10 @@ namespace UIMenu
                 ImGui::Checkbox("##ren", &r.enabled);
                 ImGui::SameLine();
 
-                std::string rlabel = r.shapeName + " -> " + store.LocalizePresetName(r.presetName);
-                if (ImGui::Selectable(rlabel.c_str(), false, 0, ImVec2(ImGui::GetContentRegionAvail().x - 48.0f, 0))) {
-                    s_selectedPresetName = r.presetName;
+                std::string rlabel = r.displayName.empty() ? r.shapeName : r.displayName;
+                bool isRowSel = (static_cast<int>(i) == s_selectedRuleIdx);
+                if (ImGui::Selectable(rlabel.c_str(), isRowSel, 0, ImVec2(ImGui::GetContentRegionAvail().x - 48.0f, 0))) {
+                    s_selectedRuleIdx = static_cast<int>(i);
                 }
                 if (ImGui::IsItemHovered()) {
                     store.highlightShape   = r.shapeName;
@@ -340,11 +345,12 @@ namespace UIMenu
                     deleteIdx = static_cast<int>(i);
                 }
 
-                // Quick preset rebind dropdown per rule on next line if needed
                 ImGui::PopID();
             }
             if (deleteIdx >= 0) {
                 store.rules.erase(store.rules.begin() + deleteIdx);
+                if (s_selectedRuleIdx == deleteIdx) s_selectedRuleIdx = -1;
+                else if (s_selectedRuleIdx > deleteIdx) --s_selectedRuleIdx;
                 SetStatus("已删除规则");
             }
             ImGui::EndChild();
@@ -353,51 +359,32 @@ namespace UIMenu
 
         ImGui::SameLine();
 
-        // ==================== RIGHT PANE: PRESET SLIDERS ====================
+        // ==================== RIGHT PANE: PER-GARMENT SLIDERS ====================
         ImGui::BeginChild("RightPane", ImVec2(0, 0), true);
         {
-            ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "第二步：拖动滑条实时调油光效果");
+            TargetRule* selectedRule = (s_selectedRuleIdx >= 0 && s_selectedRuleIdx < static_cast<int>(store.rules.size()))
+                ? &store.rules[s_selectedRuleIdx]
+                : nullptr;
 
-            OilPreset* activePreset = store.FindPreset(s_selectedPresetName);
-            if (!activePreset && !store.presets.empty()) {
-                activePreset = &store.presets[0];
-                s_selectedPresetName = activePreset->name;
-            }
+            if (selectedRule) {
+                std::string tname = selectedRule->displayName.empty() ? selectedRule->shapeName : selectedRule->displayName;
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "当前编辑服装：%s", tname.c_str());
 
-            if (activePreset) {
-                // Preset selector
-                if (ImGui::BeginCombo("当前编辑预设", store.LocalizePresetName(activePreset->name))) {
-                    for (auto& p : store.presets) {
-                        bool isSel = (p.name == activePreset->name);
+                OilPreset* activePreset = &selectedRule->params;
+                const char* tplPreview = ConfigStore::IsBuiltinPreset(selectedRule->presetName)
+                    ? store.LocalizePresetName(selectedRule->presetName)
+                    : "选择模板一键套用...";
+                if (ImGui::BeginCombo("套用模板", tplPreview)) {
+                    for (const auto& p : store.presets) {
+                        bool isSel = (ConfigStore::GetBuiltinPresetIndex(p.name) >= 0 &&
+                                      ConfigStore::GetBuiltinPresetIndex(p.name) == ConfigStore::GetBuiltinPresetIndex(selectedRule->presetName));
                         if (ImGui::Selectable(store.LocalizePresetName(p.name), isSel)) {
-                            s_selectedPresetName = p.name;
-                            activePreset = &p;
+                            selectedRule->params     = p;
+                            selectedRule->presetName = p.name;
+                            SetStatus(std::string("已套用模板: ") + store.LocalizePresetName(p.name));
                         }
                     }
                     ImGui::EndCombo();
-                }
-
-                // Apply current preset to all enabled rules button (convenience for single-stocking tweaking)
-                ImGui::InputTextWithHint("##newp", "输入新预设名称...", s_newPresetName, sizeof(s_newPresetName));
-                ImGui::SameLine();
-                if (ImGui::Button("复制为新预设")) {
-                    std::string nn(s_newPresetName);
-                    if (!nn.empty()) {
-                        OilPreset copy = *activePreset;
-                        copy.name = nn;
-                        store.presets.push_back(copy);
-                        s_selectedPresetName = nn;
-                        activePreset = &store.presets.back();
-                        s_newPresetName[0] = '\0';
-                        SetStatus("已创建新预设: " + nn);
-                    }
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("套用到全部已勾选丝袜")) {
-                    for (auto& r : store.rules) {
-                        if (r.enabled) r.presetName = activePreset->name;
-                    }
-                    SetStatus("已将当前预设绑定到所有已启用丝袜");
                 }
 
                 ImGui::Separator();

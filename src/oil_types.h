@@ -129,8 +129,9 @@ struct TargetRule
     std::string shapeName;      // Exact or case-insensitive BSGeometry name
     std::string diffuseFilter;  // Optional diffuse texture filename / substring (empty = match any diffuse with this shapeName)
     std::string displayName;    // Optional human-readable ESP armor name for UI display
-    std::string presetName;     // Bound preset name
+    std::string presetName;     // Last-applied template name (or legacy preset name for migration)
     bool        enabled = true;
+    OilPreset   params;         // Independent per-garment shader parameters
 };
 
 struct ObservedPart

@@ -1,5 +1,6 @@
 #include "config_store.h"
 #include "builtin_languages.h"
+#include "pinyin_table.h"
 #include "../external/json/json.hpp"
 
 #include <Windows.h>
@@ -33,6 +34,91 @@ std::string ConfigStore::ExtractFileName(const std::string& path)
     size_t pos = path.find_last_of("\\/");
     if (pos == std::string::npos) return path;
     return path.substr(pos + 1);
+}
+
+// Builds both full Pinyin (e.g. "baizhequn") and Pinyin initials (e.g. "bzq") for UTF-8 text
+// using the embedded Unicode CJK (U+4E00..U+9FFF) table, preserving ASCII letters/digits.
+static void ExtractPinyinFullAndInitials(const std::string& utf8, std::string& outFull, std::string& outInitials)
+{
+    outFull.clear();
+    outInitials.clear();
+    if (utf8.empty()) return;
+    outFull.reserve(utf8.size() * 2);
+    outInitials.reserve(utf8.size());
+
+    const unsigned char* s = reinterpret_cast<const unsigned char*>(utf8.data());
+    const size_t n = utf8.size();
+    for (size_t i = 0; i < n; ) {
+        uint32_t cp = 0;
+        unsigned char c = s[i];
+        if (c < 0x80) {
+            cp = c;
+            i += 1;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < n) {
+            cp = ((c & 0x1F) << 6) | (s[i + 1] & 0x3F);
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < n) {
+            cp = ((c & 0x0F) << 12) | ((s[i + 1] & 0x3F) << 6) | (s[i + 2] & 0x3F);
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < n) {
+            cp = ((c & 0x07) << 18) | ((s[i + 1] & 0x3F) << 12) | ((s[i + 2] & 0x3F) << 6) | (s[i + 3] & 0x3F);
+            i += 4;
+        } else {
+            i += 1;
+            continue;
+        }
+
+        if (cp < 0x80) {
+            if (cp >= 'A' && cp <= 'Z') {
+                char lc = static_cast<char>(cp - 'A' + 'a');
+                outFull.push_back(lc);
+                outInitials.push_back(lc);
+            } else if ((cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9')) {
+                char lc = static_cast<char>(cp);
+                outFull.push_back(lc);
+                outInitials.push_back(lc);
+            }
+        } else if (cp >= kPinyinCjkStart && cp <= kPinyinCjkEnd) {
+            uint16_t idx = g_CjkToPinyinIdx[cp - kPinyinCjkStart];
+            if (idx > 0 && idx < kPinyinSylCount) {
+                const char* py = g_PinyinSyllables[idx];
+                if (py && py[0]) {
+                    outFull += py;
+                    outInitials.push_back(py[0]);
+                }
+            }
+        }
+    }
+}
+
+bool ConfigStore::MatchesSearch(const std::string& textUtf8, const std::string& queryLower)
+{
+    if (queryLower.empty()) return true;
+    if (textUtf8.empty()) return false;
+    if (ToLowerAscii(textUtf8).find(queryLower) != std::string::npos) {
+        return true;
+    }
+    // Check full Pinyin & Pinyin initials when query is ASCII letters/digits (ignoring spaces)
+    std::string cleanQ;
+    cleanQ.reserve(queryLower.size());
+    bool asciiAlnum = true;
+    for (unsigned char c : queryLower) {
+        if (c == ' ' || c == '\t') continue;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            cleanQ.push_back(static_cast<char>(c));
+        } else {
+            asciiAlnum = false;
+            break;
+        }
+    }
+    if (asciiAlnum && !cleanQ.empty()) {
+        std::string fullPy, initPy;
+        ExtractPinyinFullAndInitials(textUtf8, fullPy, initPy);
+        if (fullPy.find(cleanQ) != std::string::npos || initPy.find(cleanQ) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool IsHexDigitAscii(char c)
@@ -372,7 +458,6 @@ void ConfigStore::EnsureDefaultPresets()
 static json PresetToJson(const OilPreset& p)
 {
     return json{
-        {"name", p.name},
         {"fineReflectionGain", p.fineReflectionGain},
         {"broadReflectionGain", p.broadReflectionGain},
         {"specularGain", p.specularGain},
@@ -797,66 +882,6 @@ int ConfigStore::GetBuiltinPresetIndex(const std::string& rawName)
     return -1;
 }
 
-bool ConfigStore::ResetBuiltinPresetUnlocked(const std::string& rawName)
-{
-    int idx = GetBuiltinPresetIndex(rawName);
-    if (idx < 0) return false;
-
-    std::vector<OilPreset> backup = std::move(presets);
-    presets.clear();
-    EnsureDefaultPresets();
-    OilPreset fresh = (idx < static_cast<int>(presets.size())) ? presets[idx] : OilPreset{};
-    presets = std::move(backup);
-
-    for (auto& p : presets) {
-        if (GetBuiltinPresetIndex(p.name) == idx) {
-            std::string keepName = p.name;
-            p = fresh;
-            p.name = keepName;
-            return true;
-        }
-    }
-    return false;
-}
-
-void ConfigStore::SnapshotCustomPresetsUnlocked()
-{
-    savedPresetSnapshots.clear();
-    for (const auto& p : presets) {
-        if (!IsBuiltinPreset(p.name)) {
-            savedPresetSnapshots[p.name] = p;
-        }
-    }
-}
-
-bool ConfigStore::IsPresetDirtyUnlocked(const OilPreset& p) const
-{
-    if (IsBuiltinPreset(p.name)) return false;
-    auto it = savedPresetSnapshots.find(p.name);
-    if (it == savedPresetSnapshots.end()) return true;
-    if (p.extNormalFile != it->second.extNormalFile) return true;
-    OilCBuffer cur  = PackOilCBuffer(p, true, 0.0f, 0.0f);
-    OilCBuffer snap = PackOilCBuffer(it->second, true, 0.0f, 0.0f);
-    return std::memcmp(&cur, &snap, sizeof(OilCBuffer)) != 0;
-}
-
-bool ConfigStore::RevertPresetUnlocked(const std::string& rawName)
-{
-    if (rawName.empty()) return false;
-    if (IsBuiltinPreset(rawName)) {
-        return ResetBuiltinPresetUnlocked(rawName);
-    }
-    auto it = savedPresetSnapshots.find(rawName);
-    if (it == savedPresetSnapshots.end()) return false;
-    for (auto& p : presets) {
-        if (p.name == rawName) {
-            p = it->second;
-            return true;
-        }
-    }
-    return false;
-}
-
 const char* ConfigStore::LocalizePresetName(const std::string& rawName) const
 {
     struct BuiltinPresetMap {
@@ -902,17 +927,17 @@ bool ConfigStore::Load()
     ScanTexturesUnlocked();
     LoadLanguageUnlocked(language);
 
-    // Built-in presets are always initialized fresh from factory defaults (read-only on disk)
+    // Built-in templates are always initialized fresh from factory defaults (read-only)
     EnsureDefaultPresets();
 
     std::ifstream ifs(m_configPath);
     if (!ifs.is_open()) {
         Log("Config not found, creating default config at %s", m_configPath.c_str());
         json root;
-        root["globalEnabled"] = globalEnabled;
-        root["toggleKey"] = toggleKey;
-        root["presets"] = json::array();
-        root["rules"] = json::array();
+        root["globalEnabled"]    = globalEnabled;
+        root["playerOnlyEffect"] = playerOnlyEffect;
+        root["toggleKey"]        = toggleKey;
+        root["rules"]            = json::array();
         std::ofstream ofs(m_configPath);
         if (ofs) ofs << root.dump(2);
         return true;
@@ -925,15 +950,28 @@ bool ConfigStore::Load()
         playerOnlyEffect = root.value("playerOnlyEffect", false);
         toggleKey        = root.value("toggleKey", 0x79);
 
+        // Read legacy global "presets" ONLY to migrate old config.json rules that lack embedded "params"
+        std::vector<OilPreset> legacyPresets;
         if (root.contains("presets") && root["presets"].is_array()) {
             for (const auto& item : root["presets"]) {
                 OilPreset p = PresetFromJson(item);
-                // Ignore any saved copies of built-in presets so factory defaults stay clean & read-only
-                if (!p.name.empty() && !IsBuiltinPreset(p.name)) {
-                    presets.push_back(std::move(p));
+                if (!p.name.empty()) {
+                    legacyPresets.push_back(std::move(p));
                 }
             }
         }
+
+        auto resolveLegacyPreset = [&](const std::string& name) -> OilPreset {
+            for (const auto& lp : legacyPresets) {
+                if (lp.name == name) return lp;
+            }
+            if (OilPreset* builtin = FindPreset(name)) {
+                return *builtin;
+            }
+            return presets.empty() ? OilPreset{} : presets[0];
+        };
+
+        size_t migratedCount = 0;
         if (root.contains("rules") && root["rules"].is_array()) {
             for (const auto& item : root["rules"]) {
                 TargetRule r;
@@ -942,6 +980,12 @@ bool ConfigStore::Load()
                 r.displayName   = item.value("displayName", "");
                 r.presetName    = item.value("presetName", "");
                 r.enabled       = item.value("enabled", true);
+                if (item.contains("params") && item["params"].is_object()) {
+                    r.params = PresetFromJson(item["params"]);
+                } else {
+                    r.params = resolveLegacyPreset(r.presetName);
+                    ++migratedCount;
+                }
                 if (!r.shapeName.empty()) {
                     rules.push_back(std::move(r));
                 }
@@ -950,9 +994,11 @@ bool ConfigStore::Load()
         // INI overrides ToggleKey / GlobalEnabled so user edits to StockingOil.ini always take effect
         LoadIniUnlocked();
         LoadLanguageUnlocked(language);
-        SnapshotCustomPresetsUnlocked();
-        Log("Loaded %zu presets (6 built-in + %zu custom) and %zu target rules (ToggleKey=%s, Lang=%s).",
-            presets.size(), presets.size() >= 6 ? presets.size() - 6 : 0, rules.size(), FormatKeyName(toggleKey).c_str(), language.c_str());
+        if (migratedCount > 0) {
+            Log("Migrated %zu legacy rules from global presets into independent per-garment params.", migratedCount);
+        }
+        Log("Loaded %zu built-in templates and %zu target rules (ToggleKey=%s, Lang=%s).",
+            presets.size(), rules.size(), FormatKeyName(toggleKey).c_str(), language.c_str());
         return true;
     } catch (const std::exception& e) {
         Log("ERROR parsing config.json: %s", e.what());
@@ -972,16 +1018,6 @@ bool ConfigStore::Save()
     root["playerOnlyEffect"] = playerOnlyEffect;
     root["toggleKey"]        = toggleKey;
 
-    // Only persist custom user presets; built-in presets remain strictly read-only factory defaults
-    root["presets"] = json::array();
-    size_t customCount = 0;
-    for (const auto& p : presets) {
-        if (!IsBuiltinPreset(p.name)) {
-            root["presets"].push_back(PresetToJson(p));
-            ++customCount;
-        }
-    }
-
     root["rules"] = json::array();
     for (const auto& r : rules) {
         root["rules"].push_back(json{
@@ -990,6 +1026,7 @@ bool ConfigStore::Save()
             {"displayName", r.displayName},
             {"presetName", r.presetName},
             {"enabled", r.enabled},
+            {"params", PresetToJson(r.params)},
         });
     }
 
@@ -999,8 +1036,7 @@ bool ConfigStore::Save()
         return false;
     }
     ofs << root.dump(2);
-    SnapshotCustomPresetsUnlocked();
-    Log("Saved %zu custom presets and %zu target rules (built-in presets kept read-only).", customCount, rules.size());
+    Log("Saved %zu target rules with per-garment params.", rules.size());
     return true;
 }
 
@@ -1100,5 +1136,5 @@ const OilPreset* ConfigStore::MatchRuleAndPreset(const std::string& shapeName, c
     if (!r || !r->enabled) {
         return nullptr;
     }
-    return FindPreset(r->presetName);
+    return &r->params;
 }

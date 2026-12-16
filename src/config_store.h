@@ -51,14 +51,9 @@ public:
     std::string LocalizeTextureName(const std::string& fileName) const;
     static int  GetBuiltinPresetIndex(const std::string& rawName);
     static bool IsBuiltinPreset(const std::string& rawName) { return GetBuiltinPresetIndex(rawName) >= 0; }
-    bool        ResetBuiltinPresetUnlocked(const std::string& rawName);
-    void        SnapshotCustomPresetsUnlocked();
-    bool        IsPresetDirtyUnlocked(const OilPreset& p) const;
-    bool        RevertPresetUnlocked(const std::string& rawName);
     std::string GetCurrentLanguageDisplayName() const;
 
-    std::vector<OilPreset>  presets;
-    std::unordered_map<std::string, OilPreset> savedPresetSnapshots;
+    std::vector<OilPreset>  presets; // 6 read-only built-in templates
     std::vector<TargetRule> rules;
 
     // Currently hovered/highlighted part in the UI (shapeName + diffuseFile)
@@ -79,6 +74,7 @@ public:
     static std::string ExtractFileName(const std::string& path);
     static std::string SanitizeUtf8(const char* raw);
     static std::string CanonicalizeShapeName(const std::string& raw);
+    static bool        MatchesSearch(const std::string& textUtf8, const std::string& queryLower);
 
 private:
     ConfigStore() = default;
