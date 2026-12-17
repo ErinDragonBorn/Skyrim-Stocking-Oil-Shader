@@ -40,13 +40,17 @@ namespace Hooks
     static FnResizeBuffers oResizeBuffers = nullptr;
     static FnSetupGeometry oSetupGeometry   = nullptr;
     static FnSetupGeometry oRestoreGeometry = nullptr;
-    static FnDrawIndexed   oDrawIndexed     = nullptr;
     static FnD3D11CreateDevice             oD3D11CreateDevice             = nullptr;
     static FnD3D11CreateDeviceAndSwapChain oD3D11CreateDeviceAndSwapChain = nullptr;
     static void**          g_playerPtr    = nullptr;
     static bool            g_loggedBipedOnce = false;
     static bool            g_inDummyCreate   = false;
-    static void*           g_hookedDrawIndexedAddr = nullptr;
+
+    static constexpr int   kMaxDrawHooks = 4;
+    static void*           g_hookedDrawAddrs[kMaxDrawHooks] = {};
+    static FnDrawIndexed   oDrawIndexedSlots[kMaxDrawHooks] = {};
+    static int             g_hookedDrawCount = 0;
+    static void*           g_lastCheckedDrawAddr = nullptr;
 
     static ID3D11Device*             g_device          = nullptr;
     static ID3D11DeviceContext*      g_context         = nullptr;
@@ -560,9 +564,9 @@ namespace Hooks
         return srv;
     }
 
-    static void __stdcall hkDrawIndexed(ID3D11DeviceContext* ctx, UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation)
+    static void HandleDrawIndexed(FnDrawIndexed origDraw, ID3D11DeviceContext* ctx, UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation)
     {
-        oDrawIndexed(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
+        origDraw(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
 
         if (!g_pendingDraw.active || !ctx || !g_overlayPS || !g_overlayBlend || !g_cbActive) {
             return;
@@ -686,7 +690,7 @@ namespace Hooks
             ctx->OMSetDepthStencilState(useDSS, prevStencilRef);
         }
 
-        oDrawIndexed(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
+        origDraw(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
 
         int lcnt = g_overlayDrawLogs.load(std::memory_order_relaxed);
         if (lcnt < 3 && g_overlayDrawLogs.compare_exchange_strong(lcnt, lcnt + 1)) {
@@ -711,6 +715,19 @@ namespace Hooks
         if (prevBlend) prevBlend->Release();
         if (prevDSS)   prevDSS->Release();
     }
+
+    template <int Slot>
+    static void __stdcall hkDrawIndexedSlot(ID3D11DeviceContext* ctx, UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation)
+    {
+        HandleDrawIndexed(oDrawIndexedSlots[Slot], ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
+    }
+
+    static FnDrawIndexed const kDrawHookTrampolines[kMaxDrawHooks] = {
+        &hkDrawIndexedSlot<0>,
+        &hkDrawIndexedSlot<1>,
+        &hkDrawIndexedSlot<2>,
+        &hkDrawIndexedSlot<3>,
+    };
 
     static void CreateOverlayResources()
     {
@@ -778,16 +795,27 @@ namespace Hooks
     {
         if (!ctx) return;
         void** vtbl = *reinterpret_cast<void***>(ctx);
+        if (!IsReadablePtr(vtbl)) return;
         void* pDrawIndexed = vtbl[12]; // ID3D11DeviceContext::DrawIndexed
-        if (!pDrawIndexed || pDrawIndexed == g_hookedDrawIndexedAddr) return;
+        if (!pDrawIndexed || pDrawIndexed == g_lastCheckedDrawAddr) return;
+        g_lastCheckedDrawAddr = pDrawIndexed;
+
+        for (int i = 0; i < g_hookedDrawCount; ++i) {
+            if (g_hookedDrawAddrs[i] == pDrawIndexed || reinterpret_cast<void*>(kDrawHookTrampolines[i]) == pDrawIndexed) {
+                return;
+            }
+        }
+        if (g_hookedDrawCount >= kMaxDrawHooks) return;
 
         MH_STATUS st = MH_Initialize();
         if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
 
-        if (MH_CreateHook(pDrawIndexed, reinterpret_cast<void*>(&hkDrawIndexed), reinterpret_cast<void**>(&oDrawIndexed)) == MH_OK &&
+        int slot = g_hookedDrawCount;
+        if (MH_CreateHook(pDrawIndexed, reinterpret_cast<void*>(kDrawHookTrampolines[slot]), reinterpret_cast<void**>(&oDrawIndexedSlots[slot])) == MH_OK &&
             MH_EnableHook(pDrawIndexed) == MH_OK) {
-            g_hookedDrawIndexedAddr = pDrawIndexed;
-            ConfigStore::Get().Log("[Standalone] Hooked ID3D11DeviceContext::DrawIndexed at %p!", pDrawIndexed);
+            g_hookedDrawAddrs[slot] = pDrawIndexed;
+            g_hookedDrawCount++;
+            ConfigStore::Get().Log("[Standalone] Hooked ID3D11DeviceContext::DrawIndexed slot #%d at %p!", slot, pDrawIndexed);
         }
     }
 
@@ -1133,6 +1161,14 @@ namespace Hooks
         }
 
         if (matched || highlighted) {
+            // Re-check g_context->vtbl[12] in case d3d11.dll CContext dynamically switched vtables
+            // (e.g. under TheosRenderPipeline / DX12 FrameGen interop)
+            if (g_context) {
+                void** curVtbl = *reinterpret_cast<void***>(g_context);
+                if (curVtbl && curVtbl[12] != g_lastCheckedDrawAddr) {
+                    HookContextDrawIndexed(g_context);
+                }
+            }
             g_pendingDraw.active             = true;
             g_pendingDraw.matched            = matched;
             g_pendingDraw.highlighted        = highlighted;
