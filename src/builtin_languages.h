@@ -7,7 +7,7 @@ inline constexpr const char g_BuiltinLang_zhCN[] = R"STOCKINGOIL_LANG(
   "smf.section": "丝袜油光着色器",
   "smf.page_settings": "设置与快捷键",
   "smf.page_tuning": "丝袜部件与调参",
-  "win.title": "丝袜油光着色器 (StockingOil SKSE 1.1.5)",
+  "win.title": "丝袜油光着色器 (StockingOil SKSE 1.1.6)",
 
   "bar.master_enable": "总开关",
   "bar.player_only": "仅对玩家生效",
@@ -39,6 +39,10 @@ inline constexpr const char g_BuiltinLang_zhCN[] = R"STOCKINGOIL_LANG(
   "right.step2_hint": "请先在左侧勾选或点选一件服装",
   "right.bound_preset": "套用模板",
   "right.template_placeholder": "选择模板一键套用...",
+  "right.btn_save_tpl": "存为模板",
+  "right.tpl_name_hint": "输入模板名...",
+  "right.btn_confirm_save": "保存",
+  "right.custom_tpl_header": "已保存的自定义模板：",
 
   "sec.specular": "油光亮带与高光反射",
   "sec.opacity": "透肉质感与暗边增厚",
@@ -96,6 +100,10 @@ inline constexpr const char g_BuiltinLang_zhCN[] = R"STOCKINGOIL_LANG(
   "msg.disabled": "已关闭: ",
   "msg.rule_deleted": "已删除服装",
   "msg.template_applied": "已套用模板: ",
+  "msg.tpl_saved": "已保存自定义模板: ",
+  "msg.tpl_deleted": "已删除自定义模板: ",
+  "msg.tpl_name_empty": "请先输入模板名称！",
+  "msg.tpl_name_builtin": "不能使用内置模板名，请换一个名称！",
   "msg.hotkey_set": "快捷键已修改为: ",
   "msg.hotkey_cancelled": "已取消按键绑定",
   "msg.lang_switched": "已切换语言: ",
@@ -136,7 +144,8 @@ inline constexpr const char g_BuiltinLang_zhCN[] = R"STOCKINGOIL_LANG(
   "st.ext_norm_file": "从 SKSE\\Plugins\\StockingOil Textures\\ 读取任意 PNG/JPG 法线图叠加到丝袜上",
   "st.ext_norm_str": "控制外置织物法线贴图的凹凸明显程度（选择法线图后生效）",
   "st.ext_norm_tile": "外置织物法线的平铺重复次数：数值越大网格/花纹越细密",
-  "st.ext_norm_flipy": "若网上下载的法线图为 OpenGL 格式、凹凸方向相反，勾选此项即可翻转"
+  "st.ext_norm_flipy": "若网上下载的法线图为 OpenGL 格式、凹凸方向相反，勾选此项即可翻转",
+  "st.save_tpl": "将当前服装的参数保存为自定义模板，存放在 StockingOil Templates 文件夹（可分享/导入）"
 }
 )STOCKINGOIL_LANG";
 
@@ -146,7 +155,7 @@ inline constexpr const char g_BuiltinLang_en[] = R"STOCKINGOIL_LANG(
   "smf.section": "StockingOil Shader",
   "smf.page_settings": "Settings & Hotkey",
   "smf.page_tuning": "Garments & Tuning",
-  "win.title": "StockingOil Shader (SKSE 1.1.5)",
+  "win.title": "StockingOil Shader (SKSE 1.1.6)",
 
   "bar.master_enable": "Master Enable",
   "bar.player_only": "Player Only",
@@ -178,6 +187,10 @@ inline constexpr const char g_BuiltinLang_en[] = R"STOCKINGOIL_LANG(
   "right.step2_hint": "Please select or check a garment on the left first",
   "right.bound_preset": "Apply Template",
   "right.template_placeholder": "Choose a template...",
+  "right.btn_save_tpl": "Save Tpl",
+  "right.tpl_name_hint": "Template name...",
+  "right.btn_confirm_save": "Save",
+  "right.custom_tpl_header": "Saved Custom Templates:",
 
   "sec.specular": "Oil Sheen & Anisotropic Specular",
   "sec.opacity": "Sheerness & Dark-Edge Opacity",
@@ -235,6 +248,10 @@ inline constexpr const char g_BuiltinLang_en[] = R"STOCKINGOIL_LANG(
   "msg.disabled": "Disabled: ",
   "msg.rule_deleted": "Garment removed",
   "msg.template_applied": "Applied template: ",
+  "msg.tpl_saved": "Saved custom template: ",
+  "msg.tpl_deleted": "Deleted custom template: ",
+  "msg.tpl_name_empty": "Please enter a template name!",
+  "msg.tpl_name_builtin": "Cannot use a built-in template name!",
   "msg.hotkey_set": "Hotkey set to: ",
   "msg.hotkey_cancelled": "Key binding cancelled",
   "msg.lang_switched": "Switched language: ",
@@ -275,6 +292,7 @@ inline constexpr const char g_BuiltinLang_en[] = R"STOCKINGOIL_LANG(
   "st.ext_norm_file": "Load any PNG/JPG fabric normal map from SKSE\\Plugins\\StockingOil Textures\\",
   "st.ext_norm_str": "Controls bump intensity of the selected external fabric normal map",
   "st.ext_norm_tile": "UV tiling repeat count of the external fabric normal map: higher = finer pattern",
-  "st.ext_norm_flipy": "Flip green channel for OpenGL-format normal maps if lighting looks inverted"
+  "st.ext_norm_flipy": "Flip green channel for OpenGL-format normal maps if lighting looks inverted",
+  "st.save_tpl": "Save current garment params as a reusable custom template in StockingOil Templates\\"
 }
 )STOCKINGOIL_LANG";

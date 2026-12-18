@@ -298,17 +298,19 @@ float4 main(PS_INPUT input) : SV_Target0
     float uy = dot(dNdy, B_rot);
     float2 specAAVar = min(max(float2(vx * vx + vy * vy, ux * ux + uy * uy) * 0.25, 0.0) * max(OilFabric.z, 0.0), 0.02);
 
-    // Compute grazing-angle thickened alpha FIRST so sheer SlaveTats stockings get both
-    // rich dark-edge silhouettes AND full specular oil bands (matching opaque mesh stockings)
-    float presence       = smoothstep(0.015, 0.08, diffuse.a);
-    float ndv            = saturate(abs(dot(geoN, V)));
-    float edgeStr        = saturate(OilAngleOpacity.x) * saturate(OilOpacityControl.x);
-    float edgePow        = clamp(OilAngleOpacity.y, 0.25, 8.0);
-    float rim            = pow(1.0 - ndv, edgePow);
-    float baseAlpha      = saturate(pow(saturate(diffuse.a), max(OilSurface.w, 0.25)));
-    float thickenedAlpha = saturate(baseAlpha + (1.0 - baseAlpha) * saturate(rim * edgeStr * 0.95 + saturate(OilOpacityControl.y) * 0.35)) * presence;
-    // Prevent high alphaReflectionPower (e.g. 2.5) from crushing specular on sheer SlaveTats overlays
-    float specAlpha      = max(thickenedAlpha, presence * 0.72);
+    // Compute grazing-angle thickened alpha smoothly:
+    // - For tangent-space garments (including sheer lace/gradient stockings like TianluStock),
+    //   use smooth alpha weighting so low-alpha lace transitions never form hard blotchy islands.
+    // - For Model-Space Normal overlays (SlaveTats Body [Ovl0]), keep a gentle sheer floor so ultra-thin tattoos still shine.
+    bool   isMSN          = (OilReserved.x >= 0.5);
+    float  presence       = isMSN ? smoothstep(0.015, 0.10, diffuse.a) : smoothstep(0.02, 0.28, diffuse.a);
+    float  ndv            = saturate(abs(dot(geoN, V)));
+    float  edgeStr        = saturate(OilAngleOpacity.x) * saturate(OilOpacityControl.x);
+    float  edgePow        = clamp(OilAngleOpacity.y, 0.25, 8.0);
+    float  rim            = pow(1.0 - ndv, edgePow);
+    float  baseAlpha      = saturate(pow(saturate(diffuse.a), max(OilSurface.w, 0.25)));
+    float  thickenedAlpha = saturate(baseAlpha + (1.0 - baseAlpha) * saturate(rim * edgeStr * 0.95 + saturate(OilOpacityControl.y) * 0.35)) * presence;
+    float  specAlpha      = isMSN ? max(thickenedAlpha, presence * 0.58) : thickenedAlpha;
 
     // Sample native Skyrim screen-space shadow mask (t14) safely if bound
     float4 shadowMask = float4(1.0, 1.0, 1.0, 1.0);
@@ -361,7 +363,8 @@ float4 main(PS_INPUT input) : SV_Target0
     float3 liftedAmb  = (ambLum > 1e-4) ? (baseAmb * (liftedLum / ambLum)) : 0.0.xxx;
     float3 effectiveAmb = max(baseAmb, liftedAmb);
     float3 studioCol  = effectiveAmb * (2.40 * ambShadow * max(OilFinish.w, 0.0));
-    sceneDiffuseLight += effectiveAmb * ambShadow;
+    // Use real un-lifted ambient (baseAmb) for diffuse/edge tint so ENB shadows never glow milky white
+    sceneDiffuseLight += baseAmb * ambShadow;
 
     float3 camRight = SafeNormalize(cross(float3(0.0, 0.0, 1.0), V), float3(1.0, 0.0, 0.0));
     float3 camUp    = SafeNormalize(cross(V, camRight), float3(0.0, 0.0, 1.0));
@@ -393,13 +396,16 @@ float4 main(PS_INPUT input) : SV_Target0
     float blackAlpha = saturate(1.0 - (1.0 - dyeAlpha) * (1.0 - glossContrast * thickenedAlpha));
     float finalDark  = saturate(1.0 - (1.0 - rimAlpha) * (1.0 - blackAlpha));
 
-    // Scene-lit custom dye color (when OilDyeColor == 0,0,0 this is 0 -> 100% identical to pure black dye)
-    float  detailMod   = lerp(0.82, 1.12, saturate(diffuseLum));
-    float3 litScene    = saturate(sceneDiffuseLight);
-    float3 dyeAdd      = OilDyeColor.rgb * (litScene * detailMod * dyeAlpha);
+    // Scene-lit custom dye & tint-preserving edge in LINEAR HDR space (convert sRGB -> linear via pow 2.2)
+    // so white/colored stockings and lace patterns match ENB/CS/Vanilla brightness without milky overexposure
+    float  detailMod    = lerp(0.82, 1.12, saturate(diffuseLum));
+    float3 litScene     = saturate(sceneDiffuseLight);
+    float3 linDiffuse   = pow(max(diffuse.rgb, 0.0.xxx), 2.2);
+    float3 linDyeColor  = pow(max(OilDyeColor.rgb, 0.0.xxx), 2.2);
+    float3 dyeAdd       = linDyeColor * (litScene * detailMod * dyeAlpha);
 
-    // When tintPreserve > 0, grazing edges thicken toward the stocking's own (or dyed!) scene-lit fiber color
-    float3 edgeBaseColor = lerp(diffuse.rgb, OilDyeColor.rgb, saturate(OilFinish.z));
+    // When tintPreserve > 0, grazing edges thicken toward the stocking's own (or dyed!) linear scene-lit fiber color
+    float3 edgeBaseColor = lerp(linDiffuse, linDyeColor, saturate(OilFinish.z));
     float3 litEdgeColor  = edgeBaseColor * litScene;
     float3 edgeTintAdd   = litEdgeColor * (rimAlpha * tintPreserve);
 
@@ -407,7 +413,8 @@ float4 main(PS_INPUT input) : SV_Target0
     // and prevents blown-out flat highlights on white stockings
     float  knee     = lerp(0.24, 0.48, lightFactor);
     float3 softSpec = oilSpec / (1.0 + oilSpec * knee);
-    float3 finalAdd = (softSpec * presence) + edgeTintAdd + dyeAdd;
+    float  specMask = isMSN ? presence : saturate(baseAlpha * 1.35) * presence;
+    float3 finalAdd = (softSpec * specMask) + edgeTintAdd + dyeAdd;
 
     return float4(finalAdd, finalDark);
 }

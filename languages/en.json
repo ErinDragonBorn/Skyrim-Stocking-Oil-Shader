@@ -3,7 +3,7 @@
   "smf.section": "StockingOil Shader",
   "smf.page_settings": "Settings & Hotkey",
   "smf.page_tuning": "Garments & Tuning",
-  "win.title": "StockingOil Shader (SKSE 1.1.5)",
+  "win.title": "StockingOil Shader (SKSE 1.1.6)",
 
   "bar.master_enable": "Master Enable",
   "bar.player_only": "Player Only",
@@ -35,6 +35,10 @@
   "right.step2_hint": "Please select or check a garment on the left first",
   "right.bound_preset": "Apply Template",
   "right.template_placeholder": "Choose a template...",
+  "right.btn_save_tpl": "Save Tpl",
+  "right.tpl_name_hint": "Template name...",
+  "right.btn_confirm_save": "Save",
+  "right.custom_tpl_header": "Saved Custom Templates:",
 
   "sec.specular": "Oil Sheen & Anisotropic Specular",
   "sec.opacity": "Sheerness & Dark-Edge Opacity",
@@ -92,6 +96,10 @@
   "msg.disabled": "Disabled: ",
   "msg.rule_deleted": "Garment removed",
   "msg.template_applied": "Applied template: ",
+  "msg.tpl_saved": "Saved custom template: ",
+  "msg.tpl_deleted": "Deleted custom template: ",
+  "msg.tpl_name_empty": "Please enter a template name!",
+  "msg.tpl_name_builtin": "Cannot use a built-in template name!",
   "msg.hotkey_set": "Hotkey set to: ",
   "msg.hotkey_cancelled": "Key binding cancelled",
   "msg.lang_switched": "Switched language: ",
@@ -132,5 +140,6 @@
   "st.ext_norm_file": "Load any PNG/JPG fabric normal map from SKSE\\Plugins\\StockingOil Textures\\",
   "st.ext_norm_str": "Controls bump intensity of the selected external fabric normal map",
   "st.ext_norm_tile": "UV tiling repeat count of the external fabric normal map: higher = finer pattern",
-  "st.ext_norm_flipy": "Flip green channel for OpenGL-format normal maps if lighting looks inverted"
+  "st.ext_norm_flipy": "Flip green channel for OpenGL-format normal maps if lighting looks inverted",
+  "st.save_tpl": "Save current garment params as a reusable custom template in StockingOil Templates\\"
 }

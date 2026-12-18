@@ -109,6 +109,7 @@ namespace SMFBridge
     static bool s_playerOnlyScan = true;
     static char s_searchBuf[128] = "";
     static char s_savedSearchBuf[128] = "";
+    static char s_tplNameBuf[128] = "";
     static int s_selectedRuleIdx = -1;
     static std::string s_statusMsg;
     static std::string s_registeredSection;
@@ -511,11 +512,20 @@ namespace SMFBridge
                         s_api.GetContentRegionAvail(&rightAvail);
                     }
                     if (s_api.SetNextItemWidth) {
-                        s_api.SetNextItemWidth(std::max(140.0f, rightAvail.x - 165.0f));
+                        s_api.SetNextItemWidth(std::max(120.0f, rightAvail.x - 245.0f));
+                    }
+                    bool hasMatchingCustomTpl = false;
+                    for (const auto& ct : store.customTemplates) {
+                        if (ct.name == selectedRule->presetName) {
+                            hasMatchingCustomTpl = true;
+                            break;
+                        }
                     }
                     const char* templatePreview = ConfigStore::IsBuiltinPreset(selectedRule->presetName)
                         ? store.LocalizePresetName(selectedRule->presetName)
-                        : T("right.template_placeholder", "选择模板一键套用...", "Choose a template...");
+                        : (hasMatchingCustomTpl
+                            ? selectedRule->presetName.c_str()
+                            : T("right.template_placeholder", "选择模板一键套用...", "Choose a template..."));
                     if (s_api.BeginCombo(T("right.bound_preset", "套用模板", "Apply Template"), templatePreview, 0)) {
                         for (const auto& p : store.presets) {
                             bool sel = (ConfigStore::GetBuiltinPresetIndex(p.name) >= 0 &&
@@ -527,7 +537,63 @@ namespace SMFBridge
                                 s_statusMsg = std::string(T("msg.template_applied", "已套用模板: ", "Applied template: ")) + dispName;
                             }
                         }
+                        if (!store.customTemplates.empty()) {
+                            s_api.Separator();
+                            for (const auto& ct : store.customTemplates) {
+                                bool sel = (ct.name == selectedRule->presetName);
+                                if (s_api.Selectable(ct.name.c_str(), sel, 0, ImVec2{0, 0})) {
+                                    selectedRule->params     = ct;
+                                    selectedRule->presetName = ct.name;
+                                    s_statusMsg = std::string(T("msg.template_applied", "已套用模板: ", "Applied template: ")) + ct.name;
+                                }
+                            }
+                        }
                         s_api.EndCombo();
+                    }
+                    s_api.SameLine(0.0f, 6.0f);
+                    if (s_api.SmallButton(T("right.btn_save_tpl", "存为模板", "Save Tpl"))) {
+                        store.ScanTemplatesUnlocked();
+                        if (s_api.OpenPopup) {
+                            s_api.OpenPopup("StockOilSaveTplPopup", 0);
+                        }
+                    }
+                    ShowTooltip(T("st.save_tpl", "将当前服装的参数保存为自定义模板，存放在 StockingOil Templates 文件夹（可分享/导入）", "Save current garment params as a reusable custom template in StockingOil Templates\\"));
+                    if (s_api.BeginPopup && s_api.EndPopup && s_api.BeginPopup("StockOilSaveTplPopup", 0)) {
+                        if (s_api.InputTextWithHint) {
+                            if (s_api.SetNextItemWidth) s_api.SetNextItemWidth(190.0f);
+                            s_api.InputTextWithHint("##tplname", T("right.tpl_name_hint", "输入模板名...", "Template name..."), s_tplNameBuf, sizeof(s_tplNameBuf), 0, nullptr, nullptr);
+                            s_api.SameLine(0.0f, 6.0f);
+                            if (s_api.Button(T("right.btn_confirm_save", "保存", "Save"), ImVec2{0, 0})) {
+                                std::string nn(s_tplNameBuf);
+                                if (nn.empty()) {
+                                    s_statusMsg = T("msg.tpl_name_empty", "请先输入模板名称！", "Please enter a template name!");
+                                } else if (ConfigStore::IsBuiltinPreset(nn)) {
+                                    s_statusMsg = T("msg.tpl_name_builtin", "不能使用内置模板名，请换一个名称！", "Cannot use a built-in template name!");
+                                } else if (store.SaveCustomTemplateUnlocked(nn, selectedRule->params)) {
+                                    selectedRule->presetName = nn;
+                                    s_tplNameBuf[0] = '\0';
+                                    s_statusMsg = std::string(T("msg.tpl_saved", "已保存自定义模板: ", "Saved custom template: ")) + nn;
+                                }
+                            }
+                        }
+                        if (!store.customTemplates.empty()) {
+                            s_api.Separator();
+                            s_api.TextDisabled("%s", T("right.custom_tpl_header", "已保存的自定义模板：", "Saved Custom Templates:"));
+                            std::string delTplName;
+                            for (size_t ci = 0; ci < store.customTemplates.size(); ++ci) {
+                                s_api.PushID(20000 + static_cast<int>(ci));
+                                s_api.Text("%s", store.customTemplates[ci].name.c_str());
+                                s_api.SameLine(0.0f, 10.0f);
+                                if (s_api.SmallButton(T("left.btn_delete", "删除", "Del"))) {
+                                    delTplName = store.customTemplates[ci].name;
+                                }
+                                s_api.PopID();
+                            }
+                            if (!delTplName.empty() && store.DeleteCustomTemplateUnlocked(delTplName)) {
+                                s_statusMsg = std::string(T("msg.tpl_deleted", "已删除自定义模板: ", "Deleted custom template: ")) + delTplName;
+                            }
+                        }
+                        s_api.EndPopup();
                     }
 
                     s_api.Separator();

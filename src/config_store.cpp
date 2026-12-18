@@ -254,13 +254,16 @@ void ConfigStore::InitPaths()
     std::filesystem::path dir = dllPath.parent_path() / "StockingOil";
     std::filesystem::path langDir = dllPath.parent_path() / "StockingOil Language";
     std::filesystem::path texDir  = dllPath.parent_path() / "StockingOil Textures";
+    std::filesystem::path tplDir  = dllPath.parent_path() / "StockingOil Templates";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     std::filesystem::create_directories(texDir, ec);
+    std::filesystem::create_directories(tplDir, ec);
 
     m_configDir  = dir.string();
     m_langDir    = langDir.string();
     m_texDir     = texDir.string();
+    m_tplDir     = tplDir.string();
     m_configPath = (dir / "config.json").string();
     m_iniPath    = (dllPath.parent_path() / "StockingOil.ini").string();
     m_logPath    = (dir / "StockingOil.log").string();
@@ -750,6 +753,100 @@ void ConfigStore::ScanTexturesUnlocked()
     }
 }
 
+static std::string SanitizeTemplateFileName(const std::string& raw)
+{
+    std::string s = raw;
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '.')) s.pop_back();
+    for (char& c : s) {
+        if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            c = '_';
+        }
+    }
+    return s;
+}
+
+void ConfigStore::ScanTemplatesUnlocked()
+{
+    customTemplates.clear();
+    if (m_tplDir.empty()) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(m_tplDir, ec)) return;
+
+    for (const auto& entry : std::filesystem::directory_iterator(m_tplDir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        if (ToLowerAscii(entry.path().extension().string()) != ".json") continue;
+        std::string stemU8 = entry.path().stem().u8string();
+        if (stemU8.empty() || IsBuiltinPreset(stemU8)) continue;
+        try {
+            std::ifstream ifs(entry.path());
+            if (!ifs.is_open()) continue;
+            json j;
+            ifs >> j;
+            if (!j.is_object()) continue;
+            OilPreset p = PresetFromJson(j);
+            p.name = j.value("name", stemU8);
+            if (p.name.empty()) p.name = stemU8;
+            customTemplates.push_back(std::move(p));
+        } catch (const std::exception& e) {
+            Log("WARN parsing custom template '%s': %s", stemU8.c_str(), e.what());
+        }
+    }
+    std::sort(customTemplates.begin(), customTemplates.end(), [](const OilPreset& a, const OilPreset& b) {
+        return a.name < b.name;
+    });
+}
+
+bool ConfigStore::SaveCustomTemplateUnlocked(const std::string& rawName, const OilPreset& params)
+{
+    std::string safeName = SanitizeTemplateFileName(rawName);
+    if (safeName.empty() || IsBuiltinPreset(safeName) || m_tplDir.empty()) return false;
+
+    std::error_code ec;
+    std::filesystem::create_directories(m_tplDir, ec);
+    std::filesystem::path outPath = std::filesystem::path(m_tplDir) / std::filesystem::u8path(safeName + ".json");
+
+    json j = PresetToJson(params);
+    j["name"] = safeName;
+
+    std::ofstream ofs(outPath, std::ios::trunc);
+    if (!ofs) {
+        Log("ERROR failed to save custom template '%s'", safeName.c_str());
+        return false;
+    }
+    ofs << j.dump(2);
+    ofs.close();
+    ScanTemplatesUnlocked();
+    Log("Saved custom template '%s' to StockingOil Templates.", safeName.c_str());
+    return true;
+}
+
+bool ConfigStore::DeleteCustomTemplateUnlocked(const std::string& rawName)
+{
+    std::string safeName = SanitizeTemplateFileName(rawName);
+    if (safeName.empty() || IsBuiltinPreset(safeName) || m_tplDir.empty()) return false;
+
+    std::error_code ec;
+    std::filesystem::path target = std::filesystem::path(m_tplDir) / std::filesystem::u8path(safeName + ".json");
+    bool removed = std::filesystem::remove(target, ec);
+    if (!removed) {
+        // Fallback: scan by stem or embedded "name"
+        for (const auto& entry : std::filesystem::directory_iterator(m_tplDir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            if (ToLowerAscii(entry.path().extension().string()) != ".json") continue;
+            if (entry.path().stem().u8string() == rawName) {
+                removed = std::filesystem::remove(entry.path(), ec);
+                break;
+            }
+        }
+    }
+    ScanTemplatesUnlocked();
+    if (removed) {
+        Log("Deleted custom template '%s'.", rawName.c_str());
+    }
+    return removed;
+}
+
 std::string ConfigStore::LocalizeTextureName(const std::string& fileName) const
 {
     if (fileName.empty()) {
@@ -925,6 +1022,7 @@ bool ConfigStore::Load()
     LoadIniUnlocked();
     ScanLanguagesUnlocked();
     ScanTexturesUnlocked();
+    ScanTemplatesUnlocked();
     LoadLanguageUnlocked(language);
 
     // Built-in templates are always initialized fresh from factory defaults (read-only)

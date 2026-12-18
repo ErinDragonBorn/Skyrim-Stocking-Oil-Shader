@@ -23,6 +23,7 @@ public:
     std::string GetConfigDir() const { return m_configDir; }
     std::string GetLangDir() const { return m_langDir; }
     std::string GetTexDir() const { return m_texDir; }
+    std::string GetTplDir() const { return m_tplDir; }
     std::string GetLogPath() const { return m_logPath; }
 
     void Log(const char* fmt, ...);
@@ -45,6 +46,9 @@ public:
     // Call while holding Mutex() (or during single-threaded startup)
     void ScanLanguagesUnlocked();
     void ScanTexturesUnlocked();
+    void ScanTemplatesUnlocked();
+    bool SaveCustomTemplateUnlocked(const std::string& name, const OilPreset& params);
+    bool DeleteCustomTemplateUnlocked(const std::string& name);
     void SetLanguageUnlocked(const std::string& code);
     const char* T(const char* key, const char* zhFallback, const char* enFallback) const;
     const char* LocalizePresetName(const std::string& rawName) const;
@@ -53,7 +57,8 @@ public:
     static bool IsBuiltinPreset(const std::string& rawName) { return GetBuiltinPresetIndex(rawName) >= 0; }
     std::string GetCurrentLanguageDisplayName() const;
 
-    std::vector<OilPreset>  presets; // 6 read-only built-in templates
+    std::vector<OilPreset>  presets;         // 6 read-only built-in templates
+    std::vector<OilPreset>  customTemplates; // User-saved templates in StockingOil Templates folder
     std::vector<TargetRule> rules;
 
     // Currently hovered/highlighted part in the UI (shapeName + diffuseFile)
@@ -84,6 +89,7 @@ private:
     std::string m_configDir;
     std::string m_langDir;
     std::string m_texDir;
+    std::string m_tplDir;
     std::string m_configPath;
     std::string m_iniPath;
     std::string m_logPath;
