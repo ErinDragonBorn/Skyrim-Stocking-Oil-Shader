@@ -234,13 +234,11 @@ float4 main(PS_INPUT input) : SV_Target0
             geoN = faceN;
         }
 
-        // Reconstruct true UV tangent for anisotropic stocking bands on body/SlaveTats overlays
-        float2 duv1 = ddx(input.TexCoord0);
-        float2 duv2 = ddy(input.TexCoord0);
-        float det = duv1.x * duv2.y - duv1.y * duv2.x;
-        if (abs(det) > 1e-8) {
-            rawT = SafeNormalize((dp1 * duv2.y - dp2 * duv1.y) / det, rawT);
-        }
+        // Derive smooth horizontal tangent from interpolated bone up-axis & smooth MSN normal
+        // (avoids flat-triangle ddx/ddy faceting when anisotropy is high on SlaveTats overlays)
+        float3 boneUp   = SafeNormalize(mul(tbn, float3(0.0, 0.0, 1.0)), float3(0.0, 0.0, 1.0));
+        float3 boneSide = SafeNormalize(mul(tbn, float3(1.0, 0.0, 0.0)), float3(1.0, 0.0, 0.0));
+        rawT = (abs(dot(N, boneUp)) < 0.96) ? SafeNormalize(cross(N, boneUp), boneSide) : boneSide;
     }
 
     // Ensure normal faces camera for double-sided cloth/skirts
