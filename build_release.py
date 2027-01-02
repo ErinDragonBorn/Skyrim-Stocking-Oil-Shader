@@ -2,7 +2,7 @@ import os
 import zipfile
 
 ROOT = r"F:\gemini work\skyrim\StockingOilStandalone"
-ZIP_PATH = r"F:\gemini work\skyrim\MO2_Release\StockingOil_V1.1.7.zip"
+ZIP_PATH = r"F:\gemini work\skyrim\MO2_Release\StockingOil_V1.1.8.zip"
 
 CLEAN_INI = (
     "[General]\n"

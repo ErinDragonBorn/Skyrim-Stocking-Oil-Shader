@@ -115,7 +115,7 @@ extern "C"
     {
         auto& store = ConfigStore::Get();
         store.InitPaths();
-        store.Log("StockingOil 1.0 (Standalone, Vanilla/ENB/CS Universal) loading...");
+        store.Log("StockingOil 1.1.8 (Standalone, Vanilla/ENB/CS Universal) loading...");
 
         store.Load();
 

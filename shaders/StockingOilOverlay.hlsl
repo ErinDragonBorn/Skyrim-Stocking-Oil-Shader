@@ -398,8 +398,8 @@ float4 main(PS_INPUT input) : SV_Target0
     // so white/colored stockings and lace patterns match ENB/CS/Vanilla brightness without milky overexposure
     float  detailMod    = lerp(0.82, 1.12, saturate(diffuseLum));
     float3 litScene     = saturate(sceneDiffuseLight);
-    float3 linDiffuse   = pow(max(diffuse.rgb, 0.0.xxx), 2.2);
-    float3 linDyeColor  = pow(max(OilDyeColor.rgb, 0.0.xxx), 2.2);
+    float3 linDiffuse   = pow(max(diffuse.rgb, 1e-5.xxx), 2.2);
+    float3 linDyeColor  = pow(max(OilDyeColor.rgb, 1e-5.xxx), 2.2);
     float3 dyeAdd       = linDyeColor * (litScene * detailMod * dyeAlpha);
 
     // When tintPreserve > 0, grazing edges thicken toward the stocking's own (or dyed!) linear scene-lit fiber color

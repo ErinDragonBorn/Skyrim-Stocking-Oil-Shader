@@ -566,6 +566,17 @@ namespace Hooks
 
     static void HandleDrawIndexed(FnDrawIndexed origDraw, ID3D11DeviceContext* ctx, UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation)
     {
+        static thread_local bool s_inDrawIndexed = false;
+        if (s_inDrawIndexed) {
+            origDraw(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
+            return;
+        }
+        struct ScopedGuard {
+            bool& flag;
+            explicit ScopedGuard(bool& f) : flag(f) { flag = true; }
+            ~ScopedGuard() { flag = false; }
+        } guard(s_inDrawIndexed);
+
         origDraw(ctx, IndexCount, StartIndexLocation, BaseVertexLocation);
 
         if (!g_pendingDraw.active || !ctx || !g_overlayPS || !g_overlayBlend || !g_cbActive) {
